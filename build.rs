@@ -71,7 +71,7 @@ fn compile_probe(source: &str) -> Option<ExitStatus> {
     // Remap and relativize the generated probe source path so Rust metadata
     // does not embed a per-build Bazel sandbox path.
     let out_dir_remap = format!("--remap-path-prefix={}=.", Path::new(&out_dir).display());
-    
+
     cmd.stderr(Stdio::null())
         .current_dir(&out_dir)
         .arg("--edition=2018")
