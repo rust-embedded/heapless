@@ -68,13 +68,19 @@ fn compile_probe(source: &str) -> Option<ExitStatus> {
         Command::new(rustc)
     };
 
+    // Remap and relativize the generated probe source path so Rust metadata
+    // does not embed a per-build Bazel sandbox path.
+    let out_dir_remap = format!("--remap-path-prefix={}=.", Path::new(&out_dir).display());
+    
     cmd.stderr(Stdio::null())
+        .current_dir(&out_dir)
         .arg("--edition=2018")
         .arg("--crate-name=probe")
         .arg("--crate-type=lib")
         .arg("--out-dir")
-        .arg(out_dir)
-        .arg(probefile);
+        .arg(".")
+        .arg(out_dir_remap)
+        .arg("probe.rs");
 
     if let Some(target) = env::var_os("TARGET") {
         cmd.arg("--target").arg(target);
