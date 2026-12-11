@@ -1885,8 +1885,13 @@ impl<T, LenT: LenType, S: VecStorage<T> + ?Sized> ops::DerefMut for VecInner<T, 
 #[cfg(feature = "zeroize")]
 impl<T, LenT: LenType, S: VecStorage<T> + ?Sized> Zeroize for VecInner<T, LenT, S> {
     fn zeroize(&mut self) {
-        self.clear();
-        self.buffer.borrow_mut().zeroize();
+        struct Guard<'a, T, LenT: LenType>(&'a mut VecView<T, LenT>);
+        impl<'a, T, LenT: LenType> Drop for Guard<'a, T, LenT> {
+            fn drop(&mut self) {
+                self.0.buffer.buffer.zeroize();
+            }
+        }
+        Guard(self.as_mut_view()).0.clear();
     }
 }
 
@@ -2641,6 +2646,38 @@ mod tests {
 
         for i in 0..8 {
             assert_eq!(v[i], 0);
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn zeroize_panic() {
+        use zeroize::Zeroize;
+        #[derive(PartialEq, Debug)]
+        struct PanicDrop(u8);
+        impl Drop for PanicDrop {
+            fn drop(&mut self) {
+                if self.0 == 4 {
+                    panic!();
+                }
+            }
+        }
+
+        let mut v: Vec<PanicDrop, 8> = Vec::new();
+        for i in 0..8 {
+            v.push(PanicDrop(i)).unwrap();
+        }
+
+        catch_unwind(AssertUnwindSafe(|| v.zeroize())).unwrap_err();
+
+        assert_eq!(v.len(), 0);
+
+        unsafe {
+            v.set_len(8);
+        }
+
+        for i in 0..8 {
+            assert_eq!(v[i], PanicDrop(0));
         }
     }
 

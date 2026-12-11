@@ -200,8 +200,13 @@ impl<T, const N: usize> Deque<T, N> {
 #[cfg(feature = "zeroize")]
 impl<T, S: VecStorage<T> + ?Sized> Zeroize for DequeInner<T, S> {
     fn zeroize(&mut self) {
-        self.clear();
-        self.buffer.borrow_mut().zeroize();
+        struct Guard<'a, T>(&'a mut DequeView<T>);
+        impl<'a, T> Drop for Guard<'a, T> {
+            fn drop(&mut self) {
+                self.0.buffer.buffer.zeroize();
+            }
+        }
+        Guard(self.as_mut_view()).0.clear();
     }
 }
 
@@ -2171,6 +2176,36 @@ mod tests {
         v.zeroize();
         assert_eq!(Droppable::count(), 0);
         assert!(v.is_empty());
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn zeroize_panic() {
+        use zeroize::Zeroize;
+        #[derive(PartialEq, Debug)]
+        struct PanicDrop(u8);
+        impl Drop for PanicDrop {
+            fn drop(&mut self) {
+                if self.0 == 4 {
+                    panic!();
+                }
+            }
+        }
+
+        let mut v: Deque<PanicDrop, 8> = Deque::new();
+        for i in 0..8 {
+            v.push_back(PanicDrop(i)).unwrap();
+        }
+
+        catch_unwind(AssertUnwindSafe(|| v.zeroize())).unwrap_err();
+
+        assert_eq!(v.len(), 0);
+
+        for i in &v.buffer.buffer {
+            unsafe {
+                assert_eq!(i.assume_init_ref(), &PanicDrop(0));
+            }
+        }
     }
 
     // Checking that no invalid destructors are called with empty Deques

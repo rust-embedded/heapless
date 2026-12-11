@@ -925,27 +925,34 @@ where
     S: SortedLinkedListStorage<T, Idx> + ?Sized,
 {
     fn zeroize(&mut self) {
-        while self.pop_drop() {}
+        struct Guard<'a, T: Ord, Idx: LenType, K: Kind>(&'a mut SortedLinkedListView<T, K, Idx>);
+        impl<'a, T: Ord, Idx: LenType, K: Kind> Drop for Guard<'a, T, Idx, K> {
+            fn drop(&mut self) {
+                for elem in &mut self.0.list.buffer {
+                    elem.zeroize();
+                }
 
-        for elem in self.list.borrow_mut() {
-            elem.zeroize();
+                // Re-initialize the linked list
+                self.0.head = Idx::MAX;
+                if self.0.list.buffer.is_empty() {
+                    self.0.free = Idx::MAX;
+                    return;
+                } else {
+                    self.0.free = Idx::ZERO;
+                }
+
+                let len = self.0.list.buffer.len();
+
+                // This is easier to understand with the explicit indices
+                #[allow(clippy::needless_range_loop)]
+                for i in 0..len - 1 {
+                    self.0.list.buffer[i].next = Idx::from_usize(i) + Idx::one();
+                }
+                self.0.list.buffer[len - 1].next = Idx::MAX;
+            }
         }
-
-        // Re-initialize the linked list
-        self.head = Idx::MAX;
-        if self.list.borrow().is_empty() {
-            self.free = Idx::MAX;
-            return;
-        } else {
-            self.free = Idx::ZERO;
-        }
-
-        let len = self.list.borrow().len();
-
-        for i in 0..len - 1 {
-            self.list.borrow_mut()[i].next = Idx::from_usize(i) + Idx::one();
-        }
-        self.list.borrow_mut()[len - 1].next = Idx::MAX;
+        let guard = Guard(self.as_mut_view());
+        while guard.0.pop_drop() {}
     }
 }
 
@@ -1155,6 +1162,39 @@ mod tests {
         v.zeroize();
         assert_eq!(Droppable::count(), 0);
         assert!(v.is_empty());
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn zeroize_panic() {
+        use core::panic::AssertUnwindSafe;
+        use std::panic::catch_unwind;
+
+        use zeroize::Zeroize;
+        #[derive(PartialEq, Debug, Eq, Ord, PartialOrd)]
+        struct PanicDrop(u8);
+        impl Drop for PanicDrop {
+            fn drop(&mut self) {
+                if self.0 == 4 {
+                    panic!();
+                }
+            }
+        }
+
+        let mut v: SortedLinkedList<PanicDrop, Max, 8> = SortedLinkedList::new();
+        for i in 0..8 {
+            v.push(PanicDrop(i)).unwrap();
+        }
+
+        catch_unwind(AssertUnwindSafe(|| v.zeroize())).unwrap_err();
+
+        assert!(v.is_empty());
+
+        for i in &v.list.buffer {
+            unsafe {
+                assert_eq!(i.val.assume_init_ref(), &PanicDrop(0));
+            }
+        }
     }
 
     fn _test_variance<'a: 'b, 'b>(
