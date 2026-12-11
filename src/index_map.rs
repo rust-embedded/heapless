@@ -224,8 +224,10 @@ macro_rules! probe_loop {
 
 #[cfg_attr(feature = "zeroize", derive(Zeroize))]
 struct CoreMap<K, V, const N: usize> {
-    entries: Vec<Bucket<K, V>, N, usize>,
+    // Indices is first so that they are zeroized first
+    // in case dropping the elements of `entries` panics.
     indices: [Pos; N],
+    entries: Vec<Bucket<K, V>, N, usize>,
 }
 
 impl<K, V, const N: usize> CoreMap<K, V, N> {
@@ -2476,6 +2478,33 @@ mod tests {
         v.zeroize();
         assert_eq!(Droppable::count(), 0);
         assert!(v.is_empty());
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn use_after_free_zeroize() {
+        use zeroize::Zeroize;
+
+        struct PanicOnDrop(bool);
+
+        impl Drop for PanicOnDrop {
+            fn drop(&mut self) {
+                if self.0 {
+                    panic!("Testing panicking");
+                }
+            }
+        }
+
+        let mut map = FnvIndexMap::<String, PanicOnDrop, 8>::new();
+        assert!(map.insert("key".into(), PanicOnDrop(true)).is_ok());
+        catch_unwind(AssertUnwindSafe(|| map.zeroize())).unwrap_err();
+        assert!(map.is_empty());
+
+        // The panic must not leave hash indices pointing at the entries `zeroize` dropped.
+        assert!(matches!(
+            map.insert("key".into(), PanicOnDrop(false)),
+            Ok(None)
+        ));
     }
 
     #[test]
