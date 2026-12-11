@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+- Remove bounds on `Zeroize` implementations.
+- Fix memory leaks in some `Zeroize` implementations.
+- Added `String::try_from_str`, a const version of `String::try_from(&str)` that returns an `Option`.
+- Made `len` and `is_empty` of `Vec`, `VecView`, `String` and `StringView` usable in const contexts.
+- Implemented `Index` and `IndexMut` for `Vec` and `Deque`.
+
 ## [v0.9.4] 2026-11-18
 
 - Fix unsoundness in `Deque::make_contiguous` when the `Deque` is not full
@@ -35,9 +41,6 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Fixed `SortedLinkedList` Zeroize implementation.
 - Fixed possible integer overflow in `VecInner::extend_from_slice`.
 - Allow `bytes::BufMut::advance_mut` implementation on `VecInner` to advance to the end of the buffer.
-- Added `String::try_from_str`, a const version of `String::try_from(&str)` that returns an `Option`.
-- Made `len` and `is_empty` of `Vec`, `VecView`, `String` and `StringView` usable in const contexts.
-- Implemented `Index` and `IndexMut` for `Vec` and `Deque`.
 
 ## [v0.9.3] 2025-04-15
 
