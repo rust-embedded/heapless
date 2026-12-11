@@ -364,6 +364,13 @@ where
         // Safety: The entire `self.list` is initialized in `new`, which makes this safe.
         unsafe { self.node_at(index).val.as_ptr().read() }
     }
+
+    /// Internal access helper
+    #[inline(always)]
+    fn drop_data_in_node_at(&mut self, index: usize) {
+        // Safety: The entire `self.list` is initialized in `new`, which makes this safe.
+        unsafe { self.node_at_mut(index).val.assume_init_drop() };
+    }
 }
 
 impl<T, Idx, K, S> SortedLinkedListInner<T, Idx, K, S>
@@ -498,6 +505,30 @@ where
         self.free = Idx::from_usize(current);
 
         self.extract_data_in_node_at(current)
+    }
+
+    /// Like `pop_unchecked`, except it dropes the element without
+    /// first copying it. Used for the `Zeroize` implementation.
+    unsafe fn pop_drop_unchecked(&mut self) {
+        let head = self.head.into_usize();
+        let current = head;
+        self.head = self.node_at(head).next;
+        self.node_at_mut(current).next = self.free;
+        self.free = Idx::from_usize(current);
+
+        self.drop_data_in_node_at(current);
+    }
+
+    #[cfg_attr(not(feature = "zeroize"), expect(unused))]
+    /// Like `pop`, except it dropes the element without
+    /// first copying it. Used for the `Zeroize` implementation.
+    fn pop_drop(&mut self) -> bool {
+        if self.is_empty() {
+            false
+        } else {
+            unsafe { self.pop_drop_unchecked() };
+            true
+        }
     }
 
     /// Pops the first element in the list.
@@ -888,18 +919,15 @@ where
 #[cfg(feature = "zeroize")]
 impl<T, Idx, K, S> Zeroize for SortedLinkedListInner<T, Idx, K, S>
 where
-    T: Ord + Zeroize,
-    Idx: LenType + Zeroize,
+    T: Ord,
+    Idx: LenType,
     K: Kind,
     S: SortedLinkedListStorage<T, Idx> + ?Sized,
 {
     fn zeroize(&mut self) {
-        while let Some(mut item) = self.pop() {
-            item.zeroize();
-        }
+        while self.pop_drop() {}
 
-        let buffer = self.list.borrow_mut();
-        for elem in buffer {
+        for elem in self.list.borrow_mut() {
             elem.zeroize();
         }
 
@@ -1111,6 +1139,22 @@ mod tests {
         list.push(String::from("second")).unwrap();
         drop(list.pop());
         drop(list.pop());
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn test_zeroize_drop() {
+        use zeroize::Zeroize;
+        droppable!();
+
+        let mut v: SortedLinkedList<(usize, Droppable), Max, 8> = SortedLinkedList::new();
+        for i in 0..8 {
+            v.push((i, Droppable::new())).unwrap();
+        }
+        assert_eq!(Droppable::count(), 8);
+        v.zeroize();
+        assert_eq!(Droppable::count(), 0);
+        assert!(v.is_empty());
     }
 
     fn _test_variance<'a: 'b, 'b>(
