@@ -223,7 +223,6 @@ pub use drain::Drain;
 ///
 /// In most cases you should use [`Vec`] or [`VecView`] directly. Only use this
 /// struct if you want to write code that's generic over both.
-#[cfg_attr(feature = "zeroize", derive(Zeroize), zeroize(bound = "S: Zeroize"))]
 pub struct VecInner<T, LenT: LenType, S: VecStorage<T> + ?Sized> {
     phantom: PhantomData<T>,
     len: LenT,
@@ -1398,6 +1397,26 @@ impl<T, LenT: LenType, S: VecStorage<T> + ?Sized> VecInner<T, LenT, S> {
     pub fn spare_capacity_mut(&mut self) -> &mut [MaybeUninit<T>] {
         &mut self.buffer.borrow_mut()[self.len.into_usize()..]
     }
+
+    #[cfg(feature = "zeroize")]
+    /// proper implementation of `Zeroize`, which calls `Zeroize` on
+    /// the underlying items, which can't be made the main implementation because
+    /// it would be a breaking change
+    ///
+    /// See <https://github.com/rust-embedded/heapless/issues/726>
+    pub(crate) fn zeroize_proper(&mut self)
+    where
+        T: Zeroize,
+    {
+        struct Guard<'a, T: Zeroize, LenT: LenType>(&'a mut VecView<T, LenT>);
+        impl<'a, T: Zeroize, LenT: LenType> Drop for Guard<'a, T, LenT> {
+            fn drop(&mut self) {
+                self.0.clear();
+            }
+        }
+        self.spare_capacity_mut().zeroize();
+        Guard(self.as_mut_view()).0.iter_mut().zeroize();
+    }
 }
 
 // Trait implementations
@@ -1880,6 +1899,19 @@ impl<T, LenT: LenType, S: VecStorage<T> + ?Sized> ops::Deref for VecInner<T, Len
 impl<T, LenT: LenType, S: VecStorage<T> + ?Sized> ops::DerefMut for VecInner<T, LenT, S> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.as_mut_slice()
+    }
+}
+
+#[cfg(feature = "zeroize")]
+impl<T, LenT: LenType, S: VecStorage<T> + ?Sized> Zeroize for VecInner<T, LenT, S> {
+    fn zeroize(&mut self) {
+        struct Guard<'a, T, LenT: LenType>(&'a mut VecView<T, LenT>);
+        impl<'a, T, LenT: LenType> Drop for Guard<'a, T, LenT> {
+            fn drop(&mut self) {
+                self.0.buffer.buffer.zeroize();
+            }
+        }
+        Guard(self.as_mut_view()).0.clear();
     }
 }
 
@@ -2639,6 +2671,38 @@ mod tests {
 
     #[test]
     #[cfg(feature = "zeroize")]
+    fn zeroize_panic() {
+        use zeroize::Zeroize;
+        #[derive(PartialEq, Debug)]
+        struct PanicDrop(u8);
+        impl Drop for PanicDrop {
+            fn drop(&mut self) {
+                if self.0 == 4 {
+                    panic!();
+                }
+            }
+        }
+
+        let mut v: Vec<PanicDrop, 8> = Vec::new();
+        for i in 0..8 {
+            v.push(PanicDrop(i)).unwrap();
+        }
+
+        catch_unwind(AssertUnwindSafe(|| v.zeroize())).unwrap_err();
+
+        assert_eq!(v.len(), 0);
+
+        unsafe {
+            v.set_len(8);
+        }
+
+        for i in 0..8 {
+            assert_eq!(v[i], PanicDrop(0));
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
     fn test_vecview_zeroize() {
         use zeroize::Zeroize;
 
@@ -2664,6 +2728,22 @@ mod tests {
         for i in 0..8 {
             assert_eq!(view[i], 0);
         }
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn test_zeroize_drop() {
+        use zeroize::Zeroize;
+        droppable!();
+
+        let mut v: Vec<Droppable, 8> = Vec::new();
+        for _ in 0..8 {
+            v.push(Droppable::new()).unwrap();
+        }
+        assert_eq!(Droppable::count(), 8);
+        v.zeroize();
+        assert_eq!(Droppable::count(), 0);
+        assert_eq!(v, []);
     }
 
     // Tests that a panic in a downstream drop implementation does not lead to an

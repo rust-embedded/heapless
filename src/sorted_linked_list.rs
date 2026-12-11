@@ -364,6 +364,21 @@ where
         // Safety: The entire `self.list` is initialized in `new`, which makes this safe.
         unsafe { self.node_at(index).val.as_ptr().read() }
     }
+
+    #[cfg(feature = "zeroize")]
+    /// Internal access helper
+    #[inline(always)]
+    fn zeroize_and_drop_data_in_node_at(&mut self, index: usize)
+    where
+        T: Zeroize,
+    {
+        let val = &mut self.node_at_mut(index).val;
+        // Safety: The entire `self.list` is initialized in `new`, which makes this safe.
+        unsafe {
+            val.assume_init_mut().zeroize();
+            val.assume_init_drop();
+        };
+    }
 }
 
 impl<T, Idx, K, S> SortedLinkedListInner<T, Idx, K, S>
@@ -498,6 +513,36 @@ where
         self.free = Idx::from_usize(current);
 
         self.extract_data_in_node_at(current)
+    }
+
+    #[cfg(feature = "zeroize")]
+    /// Like `pop_unchecked`, except it drops the element without
+    /// first copying it. Used for the `Zeroize` implementation.
+    unsafe fn pop_zeroize_unchecked(&mut self)
+    where
+        T: Zeroize,
+    {
+        let head = self.head.into_usize();
+        let current = head;
+        self.head = self.node_at(head).next;
+        self.node_at_mut(current).next = self.free;
+        self.free = Idx::from_usize(current);
+
+        self.zeroize_and_drop_data_in_node_at(current);
+    }
+    #[cfg(feature = "zeroize")]
+    /// Like `pop`, except it zeroizes and drops the element without
+    /// first copying it. Used for the `Zeroize` implementation.
+    fn pop_zeroize(&mut self) -> bool
+    where
+        T: Zeroize,
+    {
+        if self.is_empty() {
+            false
+        } else {
+            unsafe { self.pop_zeroize_unchecked() };
+            true
+        }
     }
 
     /// Pops the first element in the list.
@@ -889,35 +934,39 @@ where
 impl<T, Idx, K, S> Zeroize for SortedLinkedListInner<T, Idx, K, S>
 where
     T: Ord + Zeroize,
-    Idx: LenType + Zeroize,
+    Idx: LenType,
     K: Kind,
     S: SortedLinkedListStorage<T, Idx> + ?Sized,
 {
     fn zeroize(&mut self) {
-        while let Some(mut item) = self.pop() {
-            item.zeroize();
-        }
+        struct Guard<'a, T: Ord, Idx: LenType, K: Kind>(&'a mut SortedLinkedListView<T, K, Idx>);
+        impl<'a, T: Ord, Idx: LenType, K: Kind> Drop for Guard<'a, T, Idx, K> {
+            fn drop(&mut self) {
+                for elem in &mut self.0.list.buffer {
+                    elem.zeroize();
+                }
 
-        let buffer = self.list.borrow_mut();
-        for elem in buffer {
-            elem.zeroize();
-        }
+                // Re-initialize the linked list
+                self.0.head = Idx::MAX;
+                if self.0.list.buffer.is_empty() {
+                    self.0.free = Idx::MAX;
+                    return;
+                } else {
+                    self.0.free = Idx::ZERO;
+                }
 
-        // Re-initialize the linked list
-        self.head = Idx::MAX;
-        if self.list.borrow().is_empty() {
-            self.free = Idx::MAX;
-            return;
-        } else {
-            self.free = Idx::ZERO;
-        }
+                let len = self.0.list.buffer.len();
 
-        let len = self.list.borrow().len();
-
-        for i in 0..len - 1 {
-            self.list.borrow_mut()[i].next = Idx::from_usize(i) + Idx::one();
+                // This is easier to understand with the explicit indices
+                #[allow(clippy::needless_range_loop)]
+                for i in 0..len - 1 {
+                    self.0.list.buffer[i].next = Idx::from_usize(i) + Idx::one();
+                }
+                self.0.list.buffer[len - 1].next = Idx::MAX;
+            }
         }
-        self.list.borrow_mut()[len - 1].next = Idx::MAX;
+        let guard = Guard(self.as_mut_view());
+        while guard.0.pop_zeroize() {}
     }
 }
 
@@ -1111,6 +1160,55 @@ mod tests {
         list.push(String::from("second")).unwrap();
         drop(list.pop());
         drop(list.pop());
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn test_zeroize_drop() {
+        use zeroize::Zeroize;
+        droppable!();
+
+        let mut v: SortedLinkedList<(usize, Droppable), Max, 8> = SortedLinkedList::new();
+        for i in 0..8 {
+            v.push((i, Droppable::new())).unwrap();
+        }
+        assert_eq!(Droppable::count(), 8);
+        v.zeroize();
+        assert_eq!(Droppable::count(), 0);
+        assert!(v.is_empty());
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn zeroize_panic() {
+        use core::panic::AssertUnwindSafe;
+        use std::panic::catch_unwind;
+
+        use zeroize::Zeroize;
+        #[derive(PartialEq, Debug, Eq, Ord, PartialOrd, Zeroize)]
+        struct PanicDrop(u8, #[zeroize(skip)] bool);
+        impl Drop for PanicDrop {
+            fn drop(&mut self) {
+                if self.1 {
+                    panic!();
+                }
+            }
+        }
+
+        let mut v: SortedLinkedList<PanicDrop, Max, 8> = SortedLinkedList::new();
+        for i in 0..8 {
+            v.push(PanicDrop(i, i == 4)).unwrap();
+        }
+
+        catch_unwind(AssertUnwindSafe(|| v.zeroize())).unwrap_err();
+
+        assert!(v.is_empty());
+
+        for i in &v.list.buffer {
+            unsafe {
+                assert_eq!(i.val.assume_init_ref(), &PanicDrop(0, false));
+            }
+        }
     }
 
     fn _test_variance<'a: 'b, 'b>(

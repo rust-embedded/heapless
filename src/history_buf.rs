@@ -155,13 +155,25 @@ use self::storage::HistoryBufSealedStorage;
 ///
 /// In most cases you should use [`HistoryBuf`] or [`HistoryBufView`] directly. Only use this
 /// struct if you want to write code that's generic over both.
-#[cfg_attr(feature = "zeroize", derive(Zeroize))]
 pub struct HistoryBufInner<T, S: HistoryBufStorage<T> + ?Sized> {
     // This phantomdata is required because otherwise rustc thinks that `T` is not used
     phantom: PhantomData<T>,
     write_at: usize,
     filled: bool,
     data: S,
+}
+
+#[cfg(feature = "zeroize")]
+impl<T, S: HistoryBufStorage<T> + ?Sized> Zeroize for HistoryBufInner<T, S> {
+    fn zeroize(&mut self) {
+        struct Guard<'a, T>(&'a mut HistoryBufView<T>);
+        impl<'a, T> Drop for Guard<'a, T> {
+            fn drop(&mut self) {
+                self.0.data.buffer.zeroize();
+            }
+        }
+        Guard(self.as_mut_view()).0.clear();
+    }
 }
 
 /// A "history buffer", similar to a write-only ring buffer of fixed length.
@@ -293,7 +305,7 @@ where
     }
 }
 
-impl<T: Copy, S: HistoryBufStorage<T> + ?Sized> HistoryBufInner<T, S> {
+impl<T, S: HistoryBufStorage<T> + ?Sized> HistoryBufInner<T, S> {
     /// Get a reference to the `HistoryBuf`, erasing the `N` const-generic.
     #[inline]
     pub fn as_view(&self) -> &HistoryBufView<T> {
@@ -305,7 +317,9 @@ impl<T: Copy, S: HistoryBufStorage<T> + ?Sized> HistoryBufInner<T, S> {
     pub fn as_mut_view(&mut self) -> &mut HistoryBufView<T> {
         S::as_hist_buf_mut_view(self)
     }
+}
 
+impl<T: Copy, S: HistoryBufStorage<T> + ?Sized> HistoryBufInner<T, S> {
     /// Clears the buffer, replacing every element with the given value.
     pub fn clear_with(&mut self, t: T) {
         self.clear();
@@ -993,6 +1007,52 @@ mod tests {
         unsafe {
             for a in buffer.data.buffer {
                 assert_eq!(a.assume_init(), 0);
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn test_zeroize_drop() {
+        use zeroize::Zeroize;
+        droppable!();
+
+        let mut v: HistoryBuf<Droppable, 8> = HistoryBuf::new();
+        for _ in 0..8 {
+            v.write(Droppable::new());
+        }
+        assert_eq!(Droppable::count(), 8);
+        v.zeroize();
+        assert_eq!(Droppable::count(), 0);
+        assert!(v.is_empty());
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn zeroize_panic() {
+        use zeroize::Zeroize;
+        #[derive(PartialEq, Debug)]
+        struct PanicDrop(u8);
+        impl Drop for PanicDrop {
+            fn drop(&mut self) {
+                if self.0 == 4 {
+                    panic!();
+                }
+            }
+        }
+
+        let mut v: HistoryBuf<PanicDrop, 8> = HistoryBuf::new();
+        for i in 0..8 {
+            v.write(PanicDrop(i));
+        }
+
+        catch_unwind(AssertUnwindSafe(|| v.zeroize())).unwrap_err();
+
+        assert_eq!(v.len(), 0);
+
+        for i in &v.data.buffer {
+            unsafe {
+                assert_eq!(i.assume_init_ref(), &PanicDrop(0));
             }
         }
     }
