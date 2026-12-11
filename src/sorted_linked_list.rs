@@ -365,11 +365,19 @@ where
         unsafe { self.node_at(index).val.as_ptr().read() }
     }
 
+    #[cfg(feature = "zeroize")]
     /// Internal access helper
     #[inline(always)]
-    fn drop_data_in_node_at(&mut self, index: usize) {
+    fn zeroize_and_drop_data_in_node_at(&mut self, index: usize)
+    where
+        T: Zeroize,
+    {
+        let val = &mut self.node_at_mut(index).val;
         // Safety: The entire `self.list` is initialized in `new`, which makes this safe.
-        unsafe { self.node_at_mut(index).val.assume_init_drop() };
+        unsafe {
+            val.assume_init_mut().zeroize();
+            val.assume_init_drop();
+        };
     }
 }
 
@@ -507,26 +515,32 @@ where
         self.extract_data_in_node_at(current)
     }
 
-    /// Like `pop_unchecked`, except it dropes the element without
+    #[cfg(feature = "zeroize")]
+    /// Like `pop_unchecked`, except it drops the element without
     /// first copying it. Used for the `Zeroize` implementation.
-    unsafe fn pop_drop_unchecked(&mut self) {
+    unsafe fn pop_zeroize_unchecked(&mut self)
+    where
+        T: Zeroize,
+    {
         let head = self.head.into_usize();
         let current = head;
         self.head = self.node_at(head).next;
         self.node_at_mut(current).next = self.free;
         self.free = Idx::from_usize(current);
 
-        self.drop_data_in_node_at(current);
+        self.zeroize_and_drop_data_in_node_at(current);
     }
-
-    #[cfg_attr(not(feature = "zeroize"), expect(unused))]
-    /// Like `pop`, except it dropes the element without
+    #[cfg(feature = "zeroize")]
+    /// Like `pop`, except it zeroizes and drops the element without
     /// first copying it. Used for the `Zeroize` implementation.
-    fn pop_drop(&mut self) -> bool {
+    fn pop_zeroize(&mut self) -> bool
+    where
+        T: Zeroize,
+    {
         if self.is_empty() {
             false
         } else {
-            unsafe { self.pop_drop_unchecked() };
+            unsafe { self.pop_zeroize_unchecked() };
             true
         }
     }
@@ -919,7 +933,7 @@ where
 #[cfg(feature = "zeroize")]
 impl<T, Idx, K, S> Zeroize for SortedLinkedListInner<T, Idx, K, S>
 where
-    T: Ord,
+    T: Ord + Zeroize,
     Idx: LenType,
     K: Kind,
     S: SortedLinkedListStorage<T, Idx> + ?Sized,
@@ -952,7 +966,7 @@ where
             }
         }
         let guard = Guard(self.as_mut_view());
-        while guard.0.pop_drop() {}
+        while guard.0.pop_zeroize() {}
     }
 }
 
@@ -1171,11 +1185,11 @@ mod tests {
         use std::panic::catch_unwind;
 
         use zeroize::Zeroize;
-        #[derive(PartialEq, Debug, Eq, Ord, PartialOrd)]
-        struct PanicDrop(u8);
+        #[derive(PartialEq, Debug, Eq, Ord, PartialOrd, Zeroize)]
+        struct PanicDrop(u8, #[zeroize(skip)] bool);
         impl Drop for PanicDrop {
             fn drop(&mut self) {
-                if self.0 == 4 {
+                if self.1 {
                     panic!();
                 }
             }
@@ -1183,7 +1197,7 @@ mod tests {
 
         let mut v: SortedLinkedList<PanicDrop, Max, 8> = SortedLinkedList::new();
         for i in 0..8 {
-            v.push(PanicDrop(i)).unwrap();
+            v.push(PanicDrop(i, i == 4)).unwrap();
         }
 
         catch_unwind(AssertUnwindSafe(|| v.zeroize())).unwrap_err();
@@ -1192,7 +1206,7 @@ mod tests {
 
         for i in &v.list.buffer {
             unsafe {
-                assert_eq!(i.val.assume_init_ref(), &PanicDrop(0));
+                assert_eq!(i.val.assume_init_ref(), &PanicDrop(0, false));
             }
         }
     }
