@@ -222,12 +222,17 @@ macro_rules! probe_loop {
     };
 }
 
-#[cfg_attr(feature = "zeroize", derive(Zeroize))]
 struct CoreMap<K, V, const N: usize> {
-    // Indices is first so that they are zeroized first
-    // in case dropping the elements of `entries` panics.
-    indices: [Pos; N],
     entries: Vec<Bucket<K, V>, N, usize>,
+    indices: [Pos; N],
+}
+
+#[cfg(feature = "zeroize")]
+impl<K: Zeroize, V: Zeroize, const N: usize> Zeroize for CoreMap<K, V, N> {
+    fn zeroize(&mut self) {
+        self.indices.zeroize();
+        self.entries.zeroize_proper();
+    }
 }
 
 impl<K, V, const N: usize> CoreMap<K, V, N> {
@@ -913,7 +918,11 @@ where
 ///     println!("{}: \"{}\"", book, review);
 /// }
 /// ```
-#[cfg_attr(feature = "zeroize", derive(Zeroize))]
+#[cfg_attr(
+    feature = "zeroize",
+    derive(Zeroize),
+    zeroize(bound = "K: Zeroize, V: Zeroize")
+)]
 pub struct IndexMap<K, V, S, const N: usize> {
     core: CoreMap<K, V, N>,
     #[cfg_attr(feature = "zeroize", zeroize(skip))]
@@ -2485,7 +2494,8 @@ mod tests {
     fn use_after_free_zeroize() {
         use zeroize::Zeroize;
 
-        struct PanicOnDrop(bool);
+        #[derive(Zeroize)]
+        struct PanicOnDrop(#[zeroize(skip)] bool);
 
         impl Drop for PanicOnDrop {
             fn drop(&mut self) {

@@ -1397,6 +1397,26 @@ impl<T, LenT: LenType, S: VecStorage<T> + ?Sized> VecInner<T, LenT, S> {
     pub fn spare_capacity_mut(&mut self) -> &mut [MaybeUninit<T>] {
         &mut self.buffer.borrow_mut()[self.len.into_usize()..]
     }
+
+    #[cfg(feature = "zeroize")]
+    /// proper implementation of `Zeroize`, which calls `Zeroize` on
+    /// the underlying items, which can't be made the main implementation because
+    /// it would be a breaking change
+    ///
+    /// See <https://github.com/rust-embedded/heapless/issues/726>
+    pub(crate) fn zeroize_proper(&mut self)
+    where
+        T: Zeroize,
+    {
+        struct Guard<'a, T: Zeroize, LenT: LenType>(&'a mut VecView<T, LenT>);
+        impl<'a, T: Zeroize, LenT: LenType> Drop for Guard<'a, T, LenT> {
+            fn drop(&mut self) {
+                self.0.clear();
+            }
+        }
+        self.spare_capacity_mut().zeroize();
+        Guard(self.as_mut_view()).0.iter_mut().zeroize();
+    }
 }
 
 // Trait implementations

@@ -58,10 +58,16 @@ impl private::Sealed for Min {}
 ///
 /// In most cases you should use [`BinaryHeap`] or [`BinaryHeapView`] directly. Only use this
 /// struct if you want to write code that's generic over both.
-#[cfg_attr(feature = "zeroize", derive(Zeroize))]
 pub struct BinaryHeapInner<T, K, S: VecStorage<T> + ?Sized> {
     pub(crate) _kind: PhantomData<K>,
     pub(crate) data: VecInner<T, usize, S>,
+}
+
+#[cfg(feature = "zeroize")]
+impl<T: Zeroize, K, S: VecStorage<T> + ?Sized> Zeroize for BinaryHeapInner<T, K, S> {
+    fn zeroize(&mut self) {
+        self.data.zeroize_proper();
+    }
 }
 
 /// A priority queue implemented with a binary heap.
@@ -190,7 +196,7 @@ impl<T, K, const N: usize> BinaryHeap<T, K, N> {
     }
 }
 
-impl<T, K, S: VecStorage<T>> BinaryHeapInner<T, K, S> {
+impl<T, K, S: VecStorage<T> + ?Sized> BinaryHeapInner<T, K, S> {
     /// Get a reference to the `BinaryHeap`, erasing the `N` const-generic.
     pub fn as_view(&self) -> &BinaryHeapView<T, K> {
         S::as_binary_heap_view(self)

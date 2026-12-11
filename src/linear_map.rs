@@ -94,9 +94,17 @@ pub type OwnedStorage<K, V, const N: usize> = OwnedVecStorage<(K, V), N>;
 pub type ViewStorage<K, V> = ViewVecStorage<(K, V)>;
 
 /// Base struct for [`LinearMap`] and [`LinearMapView`]
-#[cfg_attr(feature = "zeroize", derive(Zeroize))]
 pub struct LinearMapInner<K, V, S: LinearMapStorage<K, V> + ?Sized> {
     pub(crate) buffer: VecInner<(K, V), usize, S>,
+}
+
+#[cfg(feature = "zeroize")]
+impl<K: Zeroize, V: Zeroize, S: LinearMapStorage<K, V> + ?Sized> Zeroize
+    for LinearMapInner<K, V, S>
+{
+    fn zeroize(&mut self) {
+        self.buffer.zeroize_proper();
+    }
 }
 
 /// A fixed capacity map/dictionary that performs lookups via linear search.
