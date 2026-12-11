@@ -222,11 +222,7 @@ macro_rules! probe_loop {
     };
 }
 
-#[cfg_attr(
-    feature = "zeroize",
-    derive(Zeroize),
-    zeroize(bound = "K: Zeroize, V: Zeroize")
-)]
+#[cfg_attr(feature = "zeroize", derive(Zeroize))]
 struct CoreMap<K, V, const N: usize> {
     entries: Vec<Bucket<K, V>, N, usize>,
     indices: [Pos; N],
@@ -915,11 +911,7 @@ where
 ///     println!("{}: \"{}\"", book, review);
 /// }
 /// ```
-#[cfg_attr(
-    feature = "zeroize",
-    derive(Zeroize),
-    zeroize(bound = "K: Zeroize, V: Zeroize")
-)]
+#[cfg_attr(feature = "zeroize", derive(Zeroize))]
 pub struct IndexMap<K, V, S, const N: usize> {
     core: CoreMap<K, V, N>,
     #[cfg_attr(feature = "zeroize", zeroize(skip))]
@@ -2468,6 +2460,22 @@ mod tests {
         map.insert(1, 10).unwrap();
         assert_eq!(map.len(), 1);
         assert_eq!(map.get(&1), Some(&10));
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn test_zeroize_drop() {
+        use zeroize::Zeroize;
+        droppable!();
+
+        let mut v: FnvIndexMap<usize, Droppable, 8> = FnvIndexMap::new();
+        for i in 0..8 {
+            v.insert(i, Droppable::new()).unwrap();
+        }
+        assert_eq!(Droppable::count(), 8);
+        v.zeroize();
+        assert_eq!(Droppable::count(), 0);
+        assert!(v.is_empty());
     }
 
     #[test]

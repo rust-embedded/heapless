@@ -90,7 +90,7 @@ pub type FnvIndexSet<T, const N: usize> = IndexSet<T, BuildHasherDefault<FnvHash
 ///     println!("{}", book);
 /// }
 /// ```
-#[cfg_attr(feature = "zeroize", derive(Zeroize), zeroize(bound = "T: Zeroize"))]
+#[cfg_attr(feature = "zeroize", derive(Zeroize))]
 pub struct IndexSet<T, S, const N: usize> {
     map: IndexMap<T, (), S, N>,
 }
@@ -779,5 +779,21 @@ mod tests {
         set.insert(1).unwrap();
         assert_eq!(set.len(), 1);
         assert!(set.contains(&1));
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn test_zeroize_drop() {
+        use zeroize::Zeroize;
+        droppable!();
+
+        let mut v: FnvIndexSet<(usize, Droppable), 8> = FnvIndexSet::new();
+        for i in 0..8 {
+            v.insert((i, Droppable::new())).unwrap();
+        }
+        assert_eq!(Droppable::count(), 8);
+        v.zeroize();
+        assert_eq!(Droppable::count(), 0);
+        assert!(v.is_empty());
     }
 }
