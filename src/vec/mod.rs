@@ -223,7 +223,6 @@ pub use drain::Drain;
 ///
 /// In most cases you should use [`Vec`] or [`VecView`] directly. Only use this
 /// struct if you want to write code that's generic over both.
-#[cfg_attr(feature = "zeroize", derive(Zeroize), zeroize(bound = "S: Zeroize"))]
 pub struct VecInner<T, LenT: LenType, S: VecStorage<T> + ?Sized> {
     phantom: PhantomData<T>,
     len: LenT,
@@ -1883,6 +1882,14 @@ impl<T, LenT: LenType, S: VecStorage<T> + ?Sized> ops::DerefMut for VecInner<T, 
     }
 }
 
+#[cfg(feature = "zeroize")]
+impl<T, LenT: LenType, S: VecStorage<T> + ?Sized> Zeroize for VecInner<T, LenT, S> {
+    fn zeroize(&mut self) {
+        self.clear();
+        self.buffer.borrow_mut().zeroize();
+    }
+}
+
 impl<T, LenT: LenType, S: VecStorage<T> + ?Sized> borrow::Borrow<[T]> for VecInner<T, LenT, S> {
     fn borrow(&self) -> &[T] {
         self.as_slice()
@@ -2664,6 +2671,22 @@ mod tests {
         for i in 0..8 {
             assert_eq!(view[i], 0);
         }
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn test_zeroize_drop() {
+        use zeroize::Zeroize;
+        droppable!();
+
+        let mut v: Vec<Droppable, 8> = Vec::new();
+        for _ in 0..8 {
+            v.push(Droppable::new()).unwrap();
+        }
+        assert_eq!(Droppable::count(), 8);
+        v.zeroize();
+        assert_eq!(Droppable::count(), 0);
+        assert_eq!(v, []);
     }
 
     // Tests that a panic in a downstream drop implementation does not lead to an

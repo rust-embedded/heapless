@@ -155,13 +155,20 @@ use self::storage::HistoryBufSealedStorage;
 ///
 /// In most cases you should use [`HistoryBuf`] or [`HistoryBufView`] directly. Only use this
 /// struct if you want to write code that's generic over both.
-#[cfg_attr(feature = "zeroize", derive(Zeroize))]
 pub struct HistoryBufInner<T, S: HistoryBufStorage<T> + ?Sized> {
     // This phantomdata is required because otherwise rustc thinks that `T` is not used
     phantom: PhantomData<T>,
     write_at: usize,
     filled: bool,
     data: S,
+}
+
+#[cfg(feature = "zeroize")]
+impl<T, S: HistoryBufStorage<T> + ?Sized> Zeroize for HistoryBufInner<T, S> {
+    fn zeroize(&mut self) {
+        self.clear();
+        self.data.borrow_mut().zeroize();
+    }
 }
 
 /// A "history buffer", similar to a write-only ring buffer of fixed length.
@@ -995,6 +1002,22 @@ mod tests {
                 assert_eq!(a.assume_init(), 0);
             }
         }
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn test_zeroize_drop() {
+        use zeroize::Zeroize;
+        droppable!();
+
+        let mut v: HistoryBuf<Droppable, 8> = HistoryBuf::new();
+        for _ in 0..8 {
+            v.write(Droppable::new());
+        }
+        assert_eq!(Droppable::count(), 8);
+        v.zeroize();
+        assert_eq!(Droppable::count(), 0);
+        assert!(v.is_empty());
     }
 
     // Tests that a panic in in a downstream drop implementation does not lead to an

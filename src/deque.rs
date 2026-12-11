@@ -53,7 +53,6 @@ use zeroize::Zeroize;
 ///
 /// In most cases you should use [`Deque`] or [`DequeView`] directly. Only use this
 /// struct if you want to write code that's generic over both.
-#[cfg_attr(feature = "zeroize", derive(Zeroize))]
 pub struct DequeInner<T, S: VecStorage<T> + ?Sized> {
     // This phantomdata is required because otherwise rustc thinks that `T` is not used
     phantom: PhantomData<T>,
@@ -195,6 +194,14 @@ impl<T, const N: usize> Deque<T, N> {
         } else {
             self.back - self.front
         }
+    }
+}
+
+#[cfg(feature = "zeroize")]
+impl<T, S: VecStorage<T> + ?Sized> Zeroize for DequeInner<T, S> {
+    fn zeroize(&mut self) {
+        self.clear();
+        self.buffer.borrow_mut().zeroize();
     }
 }
 
@@ -2148,6 +2155,22 @@ mod tests {
 
         assert_eq!(deque.len(), 0);
         assert!(deque.is_empty());
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn test_zeroize_drop() {
+        use zeroize::Zeroize;
+        droppable!();
+
+        let mut v: Deque<Droppable, 8> = Deque::new();
+        for _ in 0..8 {
+            v.push_back(Droppable::new()).unwrap();
+        }
+        assert_eq!(Droppable::count(), 8);
+        v.zeroize();
+        assert_eq!(Droppable::count(), 0);
+        assert!(v.is_empty());
     }
 
     // Checking that no invalid destructors are called with empty Deques
