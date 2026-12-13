@@ -1159,4 +1159,25 @@ mod test {
         };
         assert_eq!(MAP_SLOTS - 1, src.len());
     }
+
+    #[test]
+    fn as_view() {
+        let mut set: LinearMap<i32, i32, 8> = LinearMap::new();
+        set.insert(1, 10).unwrap();
+
+        let view = set.as_view();
+        assert_eq!(view.capacity(), 8);
+        assert_eq!(view.get(&1), Some(&10));
+        assert_eq!(view.len(), 1);
+
+        let view = set.as_mut_view();
+        assert_eq!(view.insert(2, 20).unwrap(), None);
+        assert_eq!(view.insert(2, 22).unwrap(), Some(20));
+        assert_eq!(view.get(&2), Some(&22));
+        assert_eq!(view.len(), 2);
+
+        assert_eq!(view.remove(&2), Some(22));
+        assert_eq!(view.remove(&2), None);
+        assert_eq!(view.len(), 1);
+    }
 }

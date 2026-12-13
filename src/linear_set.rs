@@ -656,4 +656,25 @@ mod test {
         src.retain(|_v| true);
         assert_eq!(src.len(), SET_SLOTS);
     }
+
+    #[test]
+    fn as_view() {
+        let mut set: LinearSet<_, 8> = LinearSet::new();
+        set.insert(10).unwrap();
+
+        let view = set.as_view();
+        assert_eq!(view.capacity(), 8);
+        assert!(view.contains(&10));
+        assert_eq!(view.len(), 1);
+
+        let view = set.as_mut_view();
+        assert_eq!(view.insert(20).unwrap(), true);
+        assert_eq!(view.insert(20).unwrap(), false);
+        assert!(view.contains(&20));
+        assert_eq!(view.len(), 2);
+
+        assert!(view.remove(&20));
+        assert!(!view.remove(&20));
+        assert_eq!(view.len(), 1);
+    }
 }
