@@ -8,9 +8,85 @@ use core::{borrow::Borrow, fmt, iter::FusedIterator};
 use zeroize::Zeroize;
 
 use crate::{
-    linear_map::{self, LinearMapInner, LinearMapStorage, OwnedStorage, ViewStorage},
+    linear_map::{self, LinearMapInner, OwnedStorage, ViewStorage},
+    linear_set::storage::LinearSetStorage,
     LinearMap,
 };
+
+mod storage {
+    use crate::{
+        linear_map::{LinearMapStorage, OwnedStorage, ViewStorage},
+        linear_set::{LinearSetInner, LinearSetView},
+    };
+
+    /// Trait defining how data for a [`LinearSet`](super::LinearSet) is stored.
+    ///
+    /// There's two implementations available:
+    ///
+    /// - [`OwnedStorage`]: stores the data in an array whose size is known at compile time.
+    /// - [`ViewStorage`]: stores the data in an unsized slice
+    ///
+    /// This allows [`LinearSet`] to be generic over either sized or unsized storage. The
+    /// [`linear_set`](super) module contains a [`LinearSetInner`] struct that's generic on
+    /// [`LinearSetStorage`], and two type aliases for convenience:
+    ///
+    /// - [`LinearSet<N>`](crate::linear_set::LinearSet) = `LinearSetInner<OwnedStorage<u8, N>>`
+    /// - [`LinearSetView<T>`](crate::linear_set::LinearSetView) = `LinearSetInner<ViewStorage<u8>>`
+    ///
+    /// `LinearSet` can be unsized into `StrinsgView`, either by unsizing coercions such as `&mut
+    /// LinearSet -> &mut LinearSetView` or `Box<LinearSet> -> Box<LinearSetView>`, or
+    /// explicitly with [`.as_view()`](crate::linear_set::LinearSet::as_view) or
+    /// [`.as_mut_view()`](crate::linear_set::LinearSet::as_mut_view).
+    ///
+    /// This trait is sealed, so you cannot implement it for your own types. You can only use
+    /// the implementations provided by this crate.
+    ///
+    /// [`LinearSetInner`]: super::LinearSetInner
+    /// [`LinearSet`]: super::LinearSet
+    /// [`OwnedStorage`]: super::OwnedStorage
+    /// [`ViewStorage`]: super::ViewStorage
+    pub trait LinearSetStorage<T>: LinearSetStorageSealed<T> {}
+    pub trait LinearSetStorageSealed<T>: LinearMapStorage<T, ()> {
+        fn as_linear_set_view(this: &LinearSetInner<T, Self>) -> &LinearSetView<T>
+        where
+            Self: LinearSetStorage<T>;
+        fn as_linear_set_mut_view(this: &mut LinearSetInner<T, Self>) -> &mut LinearSetView<T>
+        where
+            Self: LinearSetStorage<T>;
+    }
+
+    impl<T, const N: usize> LinearSetStorage<T> for OwnedStorage<T, (), N> {}
+    impl<T, const N: usize> LinearSetStorageSealed<T> for OwnedStorage<T, (), N> {
+        fn as_linear_set_view(this: &LinearSetInner<T, Self>) -> &LinearSetView<T>
+        where
+            Self: LinearSetStorage<T>,
+        {
+            this
+        }
+        fn as_linear_set_mut_view(this: &mut LinearSetInner<T, Self>) -> &mut LinearSetView<T>
+        where
+            Self: LinearSetStorage<T>,
+        {
+            this
+        }
+    }
+
+    impl<T> LinearSetStorage<T> for ViewStorage<T, ()> {}
+    impl<T> LinearSetStorageSealed<T> for ViewStorage<T, ()> {
+        fn as_linear_set_view(this: &LinearSetInner<T, Self>) -> &LinearSetView<T>
+        where
+            Self: LinearSetStorage<T>,
+        {
+            this
+        }
+        fn as_linear_set_mut_view(this: &mut LinearSetInner<T, Self>) -> &mut LinearSetView<T>
+        where
+            Self: LinearSetStorage<T>,
+        {
+            this
+        }
+    }
+}
 
 /// Base struct for [`LinearSet`] and [`LinearSetView`]
 #[cfg_attr(
@@ -18,7 +94,7 @@ use crate::{
     derive(Zeroize),
     zeroize(bound = "S: Zeroize, T: Zeroize")
 )]
-pub struct LinearSetInner<T, S: LinearMapStorage<T, ()> + ?Sized> {
+pub struct LinearSetInner<T, S: LinearSetStorage<T> + ?Sized> {
     pub(crate) map: LinearMapInner<T, (), S>,
 }
 
@@ -53,7 +129,19 @@ impl<T, const N: usize> LinearSet<T, N> {
     }
 }
 
-impl<T, S: LinearMapStorage<T, ()> + ?Sized> LinearSetInner<T, S>
+impl<T, S: LinearSetStorage<T> + ?Sized> LinearSetInner<T, S> {
+    /// Get a reference to the `LinearSet`, erasing the `N` const-generic.
+    pub fn as_view(&self) -> &LinearSetView<T> {
+        S::as_linear_set_view(self)
+    }
+
+    /// Get a mutable reference to the `LinearSet`, erasing the `N` const-generic.
+    pub fn as_mut_view(&mut self) -> &mut LinearSetView<T> {
+        S::as_linear_set_mut_view(self)
+    }
+}
+
+impl<T, S: LinearSetStorage<T> + ?Sized> LinearSetInner<T, S>
 where
     T: Eq,
 {
@@ -290,7 +378,7 @@ where
     }
 }
 
-impl<T, S: LinearMapStorage<T, ()> + ?Sized> fmt::Debug for LinearSetInner<T, S>
+impl<T, S: LinearSetStorage<T> + ?Sized> fmt::Debug for LinearSetInner<T, S>
 where
     T: Eq + fmt::Debug,
 {
@@ -361,7 +449,7 @@ where
     }
 }
 
-impl<'a, T, S: LinearMapStorage<T, ()> + ?Sized> IntoIterator for &'a LinearSetInner<T, S>
+impl<'a, T, S: LinearSetStorage<T> + ?Sized> IntoIterator for &'a LinearSetInner<T, S>
 where
     T: Eq,
 {
@@ -390,7 +478,7 @@ impl<'a, T> Iterator for Iter<'a, T> {
     }
 }
 
-impl<T, S1: LinearMapStorage<T, ()> + ?Sized, S2: LinearMapStorage<T, ()> + ?Sized>
+impl<T, S1: LinearSetStorage<T> + ?Sized, S2: LinearSetStorage<T> + ?Sized>
     PartialEq<LinearSetInner<T, S2>> for LinearSetInner<T, S1>
 where
     T: Eq,
@@ -403,7 +491,7 @@ where
     }
 }
 
-impl<T, S: LinearMapStorage<T, ()> + ?Sized> Eq for LinearSetInner<T, S> where T: Eq {}
+impl<T, S: LinearSetStorage<T> + ?Sized> Eq for LinearSetInner<T, S> where T: Eq {}
 
 #[cfg(test)]
 mod test {
