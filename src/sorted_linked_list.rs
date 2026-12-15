@@ -321,48 +321,95 @@ where
         S::as_mut_view(self)
     }
 
-    /// Internal access helper
+    /// Access the node at `index`.
+    ///
+    /// # Safety
+    ///
+    /// `index` must be within the bounds of the storage.
     #[inline(always)]
-    fn node_at(&self, index: usize) -> &Node<T, Idx> {
-        // Safety: The entire `self.list` is initialized in `new`, which makes this safe.
+    unsafe fn node_at(&self, index: usize) -> &Node<T, Idx> {
+        // Safety: Guranteed by the caller to be within bounds.
         unsafe { self.list.borrow().get_unchecked(index) }
     }
 
-    /// Internal access helper
+    /// Access the node at `index`.
+    ///
+    /// # Safety
+    ///
+    /// `index` must be within the bounds of the storage.
     #[inline(always)]
-    fn node_at_mut(&mut self, index: usize) -> &mut Node<T, Idx> {
-        // Safety: The entire `self.list` is initialized in `new`, which makes this safe.
+    unsafe fn node_at_mut(&mut self, index: usize) -> &mut Node<T, Idx> {
+        // Safety: Guranteed by the caller to be within bounds.
         unsafe { self.list.borrow_mut().get_unchecked_mut(index) }
     }
 
-    /// Internal access helper
+    /// Write a value to the node at `index`.
+    ///
+    /// # Safety
+    ///
+    /// `index` must be within the bounds of the storage.
     #[inline(always)]
-    fn write_data_in_node_at(&mut self, index: usize, data: T) {
-        // Safety: The entire `self.list` is initialized in `new`, which makes this safe.
+    unsafe fn write_data_in_node_at(&mut self, index: usize, data: T) {
+        // Safety: Guranteed by the caller to be within bounds.
         unsafe {
             self.node_at_mut(index).val.as_mut_ptr().write(data);
         }
     }
 
-    /// Internal access helper
+    /// Get a reference to the data of the node at `index`.
+    ///
+    /// # Safety
+    ///
+    /// The node at `index` must be initialized.
     #[inline(always)]
-    fn read_data_in_node_at(&self, index: usize) -> &T {
-        // Safety: The entire `self.list` is initialized in `new`, which makes this safe.
+    unsafe fn read_data_in_node_at(&self, index: usize) -> &T {
+        // Safety: Guranteed by the caller to be within bounds and initialized.
         unsafe { &*self.node_at(index).val.as_ptr() }
     }
 
-    /// Internal access helper
+    /// Get a mutable reference to the data of the node at `index`.
+    ///
+    /// # Safety
+    ///
+    /// The node at `index` must be initialized.
     #[inline(always)]
-    fn read_mut_data_in_node_at(&mut self, index: usize) -> &mut T {
-        // Safety: The entire `self.list` is initialized in `new`, which makes this safe.
+    unsafe fn read_mut_data_in_node_at(&mut self, index: usize) -> &mut T {
+        // Safety: Guranteed by the caller to be within bounds and initialized.
         unsafe { &mut *self.node_at_mut(index).val.as_mut_ptr() }
     }
 
-    /// Internal access helper
+    /// Read the data of the node at `index`
+    ///
+    /// # Safety
+    ///
+    /// The node at `index` must be valid, and it must not be read
+    /// again in the future.
     #[inline(always)]
-    fn extract_data_in_node_at(&mut self, index: usize) -> T {
-        // Safety: The entire `self.list` is initialized in `new`, which makes this safe.
+    unsafe fn extract_data_in_node_at(&mut self, index: usize) -> T {
+        // Safety: the caller guarantees `index` is in range and that
+        // the value won't be read again so ownership is respected.
         unsafe { self.node_at(index).val.as_ptr().read() }
+    }
+
+    #[cfg(feature = "zeroize")]
+    /// Zeroize the node at index and drops it.
+    ///
+    /// # Safety
+    ///
+    /// The node at `index` must be initialized data but already be removed from
+    /// the list.
+    #[inline(always)]
+    unsafe fn zeroize_and_drop_data_in_node_at(&mut self, index: usize)
+    where
+        T: Zeroize,
+    {
+        let val = &mut self.node_at_mut(index).val;
+        // Safety: The node at index is guaranteed by the caller to be initialized and
+        // already removed from the linked list, and will therefore not be read anymore.
+        unsafe {
+            val.assume_init_mut().zeroize();
+            val.assume_init_drop();
+        };
     }
 }
 
@@ -480,9 +527,10 @@ where
     /// assert_eq!(ll_min.peek(), Some(&1));
     /// ```
     pub fn peek(&self) -> Option<&T> {
-        self.head
-            .to_non_max()
-            .map(|head| self.read_data_in_node_at(head))
+        self.head.to_non_max().map(|head|
+            // Safety: `head` is a valid index as guaranteed by `to_non_max`,
+            // the max can only be written if the list is empty.
+            unsafe { self.read_data_in_node_at(head) })
     }
 
     /// Pop an element from the list without checking so the list is not empty.
@@ -498,6 +546,41 @@ where
         self.free = Idx::from_usize(current);
 
         self.extract_data_in_node_at(current)
+    }
+
+    #[cfg(feature = "zeroize")]
+    /// Like `pop_unchecked`, except it drops the element without
+    /// first copying it. Used for the `Zeroize` implementation.
+    ///
+    /// # Safety
+    ///
+    /// The list must not be empty.
+    unsafe fn pop_zeroize_unchecked(&mut self)
+    where
+        T: Zeroize,
+    {
+        let head = self.head.into_usize();
+        let current = head;
+        self.head = self.node_at(head).next;
+        self.node_at_mut(current).next = self.free;
+        self.free = Idx::from_usize(current);
+
+        self.zeroize_and_drop_data_in_node_at(current);
+    }
+    #[cfg(feature = "zeroize")]
+    /// Like `pop`, except it zeroizes and drops the element without
+    /// first copying it. Used for the `Zeroize` implementation.
+    fn pop_zeroize(&mut self) -> bool
+    where
+        T: Zeroize,
+    {
+        if self.is_empty() {
+            false
+        } else {
+            // Safety: we just checked that the list isn't empty.
+            unsafe { self.pop_zeroize_unchecked() };
+            true
+        }
     }
 
     /// Pops the first element in the list.
@@ -626,7 +709,8 @@ where
         let head = self.head.to_non_max()?;
 
         // Special-case, first element
-        if f(self.read_data_in_node_at(head)) {
+        // Safety: head was checked not to be the max, so it contains a valid index.
+        if f(unsafe { self.read_data_in_node_at(head) }) {
             return Some(FindMutView {
                 is_head: true,
                 prev_index: Idx::MAX,
@@ -638,8 +722,14 @@ where
 
         let mut current = head;
 
-        while let Some(next) = self.node_at(current).next.to_non_max() {
-            if f(self.read_data_in_node_at(next)) {
+        // Re-point the previous index
+        //
+        // Safety: `current` comes from the linked list and is checked not to be the max.
+        while let Some(next) = unsafe { self.node_at(current) }.next.to_non_max() {
+            // Safety: next comes from the linked list and is not max,
+            // therefore it is a valid index the corresponding node
+            // is initialized.
+            if f(unsafe { self.read_data_in_node_at(next) }) {
                 return Some(FindMutView {
                     is_head: false,
                     prev_index: Idx::from_usize(current),
@@ -678,10 +768,12 @@ where
     fn next(&mut self) -> Option<Self::Item> {
         let index = self.index.to_non_max()?;
 
-        let node = self.list.node_at(index);
+        // Safety: index was checked not to be the max and comes from the linked list.
+        let node = unsafe { self.list.node_at(index) };
         self.index = node.next;
 
-        Some(self.list.read_data_in_node_at(index))
+        // Safety: index was checked not to be the max, so it contains a valid index.
+        Some(unsafe { self.list.read_data_in_node_at(index) })
     }
 }
 
@@ -715,13 +807,21 @@ where
             let curr = self.index.into_usize();
 
             // Re-point the previous index
-            self.list.node_at_mut(prev).next = self.list.node_at_mut(curr).next;
+            // Safety: `prev` and `curr` come from the list and is checked not to be the max value.
+            unsafe {
+                self.list.node_at_mut(prev).next = self.list.node_at_mut(curr).next;
+            }
 
             // Release the index into the free queue
-            self.list.node_at_mut(curr).next = self.list.free;
+            // Safety: `curr` comes from the list and is checked not to be the max value.
+            unsafe {
+                self.list.node_at_mut(curr).next = self.list.free;
+            }
             self.list.free = self.index;
 
-            self.list.extract_data_in_node_at(curr)
+            // Safety: `curr` comes from the list and is checked not to be the max value.
+            // It was also just removed from the linked list.
+            unsafe { self.list.extract_data_in_node_at(curr) }
         }
     }
 
@@ -813,7 +913,9 @@ where
     type Target = T;
 
     fn deref(&self) -> &Self::Target {
-        self.list.read_data_in_node_at(self.index.into_usize())
+        // Safety: at construction, index came from the linked list and was
+        // checked not to be the max value.
+        unsafe { self.list.read_data_in_node_at(self.index.into_usize()) }
     }
 }
 
@@ -825,7 +927,9 @@ where
 {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.maybe_changed = true;
-        self.list.read_mut_data_in_node_at(self.index.into_usize())
+        // Safety: at construction, index came from the linked list and was
+        // checked not to be the max value.
+        unsafe { self.list.read_mut_data_in_node_at(self.index.into_usize()) }
     }
 }
 
@@ -875,9 +979,12 @@ where
         let mut index = self.head;
 
         while let Some(i) = index.to_non_max() {
-            let node = self.node_at_mut(i);
+            // Safety: comes from the linked list and is checked not to be the max value.
+            let node = unsafe { self.node_at_mut(i) };
             index = node.next;
 
+            // Safety: the node comes from the linked list, so its value
+            // is initialized, and since we are in `drop` it will not be read again.
             unsafe {
                 ptr::drop_in_place(node.val.as_mut_ptr());
             }
@@ -889,35 +996,39 @@ where
 impl<T, Idx, K, S> Zeroize for SortedLinkedListInner<T, Idx, K, S>
 where
     T: Ord + Zeroize,
-    Idx: LenType + Zeroize,
+    Idx: LenType,
     K: Kind,
     S: SortedLinkedListStorage<T, Idx> + ?Sized,
 {
     fn zeroize(&mut self) {
-        while let Some(mut item) = self.pop() {
-            item.zeroize();
-        }
+        struct Guard<'a, T: Ord, Idx: LenType, K: Kind>(&'a mut SortedLinkedListView<T, K, Idx>);
+        impl<'a, T: Ord, Idx: LenType, K: Kind> Drop for Guard<'a, T, Idx, K> {
+            fn drop(&mut self) {
+                for elem in &mut self.0.list.buffer {
+                    elem.zeroize();
+                }
 
-        let buffer = self.list.borrow_mut();
-        for elem in buffer {
-            elem.zeroize();
-        }
+                // Re-initialize the linked list
+                self.0.head = Idx::MAX;
+                if self.0.list.buffer.is_empty() {
+                    self.0.free = Idx::MAX;
+                    return;
+                } else {
+                    self.0.free = Idx::ZERO;
+                }
 
-        // Re-initialize the linked list
-        self.head = Idx::MAX;
-        if self.list.borrow().is_empty() {
-            self.free = Idx::MAX;
-            return;
-        } else {
-            self.free = Idx::ZERO;
-        }
+                let len = self.0.list.buffer.len();
 
-        let len = self.list.borrow().len();
-
-        for i in 0..len - 1 {
-            self.list.borrow_mut()[i].next = Idx::from_usize(i) + Idx::one();
+                // This is easier to understand with the explicit indices
+                #[allow(clippy::needless_range_loop)]
+                for i in 0..len - 1 {
+                    self.0.list.buffer[i].next = Idx::from_usize(i) + Idx::one();
+                }
+                self.0.list.buffer[len - 1].next = Idx::MAX;
+            }
         }
-        self.list.borrow_mut()[len - 1].next = Idx::MAX;
+        let guard = Guard(self.as_mut_view());
+        while guard.0.pop_zeroize() {}
     }
 }
 
@@ -1111,6 +1222,55 @@ mod tests {
         list.push(String::from("second")).unwrap();
         drop(list.pop());
         drop(list.pop());
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn test_zeroize_drop() {
+        use zeroize::Zeroize;
+        droppable!();
+
+        let mut v: SortedLinkedList<(usize, Droppable), Max, 8> = SortedLinkedList::new();
+        for i in 0..8 {
+            v.push((i, Droppable::new())).unwrap();
+        }
+        assert_eq!(Droppable::count(), 8);
+        v.zeroize();
+        assert_eq!(Droppable::count(), 0);
+        assert!(v.is_empty());
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn zeroize_panic() {
+        use core::panic::AssertUnwindSafe;
+        use std::panic::catch_unwind;
+
+        use zeroize::Zeroize;
+        #[derive(PartialEq, Debug, Eq, Ord, PartialOrd, Zeroize)]
+        struct PanicDrop(u8, #[zeroize(skip)] bool);
+        impl Drop for PanicDrop {
+            fn drop(&mut self) {
+                if self.1 {
+                    panic!();
+                }
+            }
+        }
+
+        let mut v: SortedLinkedList<PanicDrop, Max, 8> = SortedLinkedList::new();
+        for i in 0..8 {
+            v.push(PanicDrop(i, i == 4)).unwrap();
+        }
+
+        catch_unwind(AssertUnwindSafe(|| v.zeroize())).unwrap_err();
+
+        assert!(v.is_empty());
+
+        for i in &v.list.buffer {
+            unsafe {
+                assert_eq!(i.val.assume_init_ref(), &PanicDrop(0, false));
+            }
+        }
     }
 
     fn _test_variance<'a: 'b, 'b>(

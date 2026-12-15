@@ -780,4 +780,20 @@ mod tests {
         assert_eq!(set.len(), 1);
         assert!(set.contains(&1));
     }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn test_zeroize_drop() {
+        use zeroize::Zeroize;
+        droppable!();
+
+        let mut v: FnvIndexSet<(usize, Droppable), 8> = FnvIndexSet::new();
+        for i in 0..8 {
+            v.insert((i, Droppable::new())).unwrap();
+        }
+        assert_eq!(Droppable::count(), 8);
+        v.zeroize();
+        assert_eq!(Droppable::count(), 0);
+        assert!(v.is_empty());
+    }
 }

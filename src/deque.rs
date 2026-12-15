@@ -53,7 +53,6 @@ use zeroize::Zeroize;
 ///
 /// In most cases you should use [`Deque`] or [`DequeView`] directly. Only use this
 /// struct if you want to write code that's generic over both.
-#[cfg_attr(feature = "zeroize", derive(Zeroize))]
 pub struct DequeInner<T, S: VecStorage<T> + ?Sized> {
     // This phantomdata is required because otherwise rustc thinks that `T` is not used
     phantom: PhantomData<T>,
@@ -195,6 +194,19 @@ impl<T, const N: usize> Deque<T, N> {
         } else {
             self.back - self.front
         }
+    }
+}
+
+#[cfg(feature = "zeroize")]
+impl<T, S: VecStorage<T> + ?Sized> Zeroize for DequeInner<T, S> {
+    fn zeroize(&mut self) {
+        struct Guard<'a, T>(&'a mut DequeView<T>);
+        impl<'a, T> Drop for Guard<'a, T> {
+            fn drop(&mut self) {
+                self.0.buffer.buffer.zeroize();
+            }
+        }
+        Guard(self.as_mut_view()).0.clear();
     }
 }
 
@@ -2148,6 +2160,52 @@ mod tests {
 
         assert_eq!(deque.len(), 0);
         assert!(deque.is_empty());
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn test_zeroize_drop() {
+        use zeroize::Zeroize;
+        droppable!();
+
+        let mut v: Deque<Droppable, 8> = Deque::new();
+        for _ in 0..8 {
+            v.push_back(Droppable::new()).unwrap();
+        }
+        assert_eq!(Droppable::count(), 8);
+        v.zeroize();
+        assert_eq!(Droppable::count(), 0);
+        assert!(v.is_empty());
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn zeroize_panic() {
+        use zeroize::Zeroize;
+        #[derive(PartialEq, Debug)]
+        struct PanicDrop(u8);
+        impl Drop for PanicDrop {
+            fn drop(&mut self) {
+                if self.0 == 4 {
+                    panic!();
+                }
+            }
+        }
+
+        let mut v: Deque<PanicDrop, 8> = Deque::new();
+        for i in 0..8 {
+            v.push_back(PanicDrop(i)).unwrap();
+        }
+
+        catch_unwind(AssertUnwindSafe(|| v.zeroize())).unwrap_err();
+
+        assert_eq!(v.len(), 0);
+
+        for i in &v.buffer.buffer {
+            unsafe {
+                assert_eq!(i.assume_init_ref(), &PanicDrop(0));
+            }
+        }
     }
 
     // Checking that no invalid destructors are called with empty Deques

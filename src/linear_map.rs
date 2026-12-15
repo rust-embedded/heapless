@@ -94,13 +94,17 @@ pub type OwnedStorage<K, V, const N: usize> = OwnedVecStorage<(K, V), N>;
 pub type ViewStorage<K, V> = ViewVecStorage<(K, V)>;
 
 /// Base struct for [`LinearMap`] and [`LinearMapView`]
-#[cfg_attr(
-    feature = "zeroize",
-    derive(Zeroize),
-    zeroize(bound = "S: Zeroize, K: Zeroize, V: Zeroize")
-)]
 pub struct LinearMapInner<K, V, S: LinearMapStorage<K, V> + ?Sized> {
     pub(crate) buffer: VecInner<(K, V), usize, S>,
+}
+
+#[cfg(feature = "zeroize")]
+impl<K: Zeroize, V: Zeroize, S: LinearMapStorage<K, V> + ?Sized> Zeroize
+    for LinearMapInner<K, V, S>
+{
+    fn zeroize(&mut self) {
+        self.buffer.zeroize_proper();
+    }
 }
 
 /// A fixed capacity map/dictionary that performs lookups via linear search.
@@ -957,6 +961,22 @@ mod test {
 
         assert_eq!(map.len(), 0);
         assert!(map.is_empty());
+    }
+
+    #[test]
+    #[cfg(feature = "zeroize")]
+    fn test_zeroize_drop() {
+        use zeroize::Zeroize;
+        droppable!();
+
+        let mut v: LinearMap<usize, Droppable, 8> = LinearMap::new();
+        for i in 0..8 {
+            v.insert(i, Droppable::new()).unwrap();
+        }
+        assert_eq!(Droppable::count(), 8);
+        v.zeroize();
+        assert_eq!(Droppable::count(), 0);
+        assert!(v.is_empty());
     }
 
     // tests that use this constant take too long to run under miri, specially on CI, with a map of

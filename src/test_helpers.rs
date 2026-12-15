@@ -3,6 +3,7 @@ macro_rules! droppable {
         static COUNT: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
         static CREATED_COUNT: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 
+        #[cfg_attr(feature = "zeroize", derive(zeroize::Zeroize))]
         #[derive(Eq, Ord, PartialEq, PartialOrd, Debug, Hash)]
         struct Droppable(i32, Box<i32>);
         impl Droppable {
