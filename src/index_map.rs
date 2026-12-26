@@ -1755,7 +1755,7 @@ where
     }
 }
 
-/// An owning iterator over the entries of an `IndexMap`.
+/// An owning iterator over the entries of an [`IndexMap`], in the same order as [`IndexMap::iter`].
 ///
 /// This `struct` is created by the [`into_iter`] method on [`IndexMap`]
 /// (provided by the [`IntoIterator`] trait). See its documentation for more.
@@ -1774,14 +1774,14 @@ where
 /// ```
 #[derive(Clone)]
 pub struct IntoIter<K, V, const N: usize> {
-    entries: Vec<Bucket<K, V>, N, usize>,
+    entries: <Vec<Bucket<K, V>, N, usize> as IntoIterator>::IntoIter,
 }
 
 impl<K, V, const N: usize> Iterator for IntoIter<K, V, N> {
     type Item = (K, V);
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.entries.pop().map(|bucket| (bucket.key, bucket.value))
+        self.entries.next().map(|bucket| (bucket.key, bucket.value))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -1804,7 +1804,7 @@ impl<K, V, S, const N: usize> IntoIterator for IndexMap<K, V, S, N> {
 
     fn into_iter(self) -> Self::IntoIter {
         IntoIter {
-            entries: self.core.entries,
+            entries: self.core.entries.into_iter(),
         }
     }
 }
@@ -2110,17 +2110,19 @@ mod tests {
     }
 
     #[test]
-    fn into_iter_len() {
+    fn into_iter_order_and_len() {
         let mut src: FnvIndexMap<_, _, 2> = FnvIndexMap::new();
-        src.insert("k1", "v1").unwrap();
         src.insert("k2", "v2").unwrap();
+        src.insert("k1", "v1").unwrap();
+        src.insert("k2", "updated").unwrap();
 
         let mut items = src.into_iter();
         assert_eq!(items.len(), 2);
-        let _ = items.next();
+        assert_eq!(items.next(), Some(("k2", "updated")));
         assert_eq!(items.len(), 1);
-        let _ = items.next();
+        assert_eq!(items.next(), Some(("k1", "v1")));
         assert_eq!(items.len(), 0);
+        assert_eq!(items.next(), None);
     }
 
     #[test]
