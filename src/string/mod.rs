@@ -778,27 +778,29 @@ impl<LenT: LenType, S: StringStorage + ?Sized> StringInner<LenT, S> {
 
         let len = self.len();
         let ch_len = ch.len_utf8();
+        let mut char_buf = [0u8; 4];
+        let char_utf8 = ch.encode_utf8(&mut char_buf);
 
         // Check if there is enough capacity
         if len + ch_len > self.capacity() {
             return Err(CapacityError);
         }
 
+        let ptr = self.vec.as_mut_ptr();
+
         // SAFETY: Move the bytes starting from `idx` to their new location `ch_len`
         // bytes ahead. This is safe because we checked `len + ch_len` does not
         // exceed the capacity and `idx` is a char boundary.
         unsafe {
-            let ptr = self.vec.as_mut_ptr();
             core::ptr::copy(ptr.add(idx), ptr.add(idx + ch_len), len - idx);
         }
-
-        // SAFETY: Encode the character into the vacated region if `idx != len`,
+        // SAFETY: Copy the encoded character into the vacated region if `idx != len`,
         // or into the uninitialized spare capacity otherwise. This is safe
         // because `is_char_boundary` checks that `idx <= len`, and we checked that
         // `(idx + ch_len)` does not exceed the capacity.
+        // Since `char_utf8` is just created, we know it can't overlap with `self.vec`.
         unsafe {
-            let buf = core::slice::from_raw_parts_mut(self.vec.as_mut_ptr().add(idx), ch_len);
-            ch.encode_utf8(buf);
+            core::ptr::copy_nonoverlapping(char_utf8.as_ptr(), ptr.add(idx), ch_len);
         }
 
         // SAFETY: Update the length to include the newly added bytes. This is
@@ -1619,5 +1621,18 @@ mod tests {
 
         assert_eq!(s.len(), 0);
         assert!(s.is_empty());
+    }
+
+    /// See <https://github.com/rust-embedded/heapless/issues/728>
+    #[test]
+    fn issue728_string_insert() {
+        let mut s: String<4> = String::new();
+
+        s.insert(0, 'f').unwrap();
+        s.insert(1, 'o').unwrap();
+        s.insert(2, 'o').unwrap();
+
+        assert_eq!("foo", s);
+        println!("{s}");
     }
 }
