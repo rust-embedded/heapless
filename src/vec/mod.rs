@@ -706,6 +706,18 @@ impl<T, LenT: LenType, S: VecStorage<T> + ?Sized> VecInner<T, LenT, S> {
         }
     }
 
+    /// Removes and returns the last element if the predicate returns `true`,
+    /// or `None` if the predicate returns `false` or the vector
+    /// is empty (the predicate will not be called in that case).
+    pub fn pop_if(&mut self, predicate: impl FnOnce(&mut T) -> bool) -> Option<T> {
+        let last = self.last_mut()?;
+        if predicate(last) {
+            self.pop()
+        } else {
+            None
+        }
+    }
+
     /// Appends an `item` to the back of the collection.
     ///
     /// Returns back the `item` if the vector is full.
@@ -2331,6 +2343,38 @@ mod tests {
 
         assert_eq!(v.pop(), None);
         assert_eq!(v.len(), 0);
+    }
+
+    #[test]
+    fn pop_if() {
+        let mut v: Vec<u8, 4> = Vec::from_array([0, 1, 2, 3]);
+        let pred = |x: &mut u8| *x == 3;
+
+        assert_eq!(v.pop_if(pred), Some(3));
+        assert_eq!(v, [0, 1, 2]);
+
+        assert_eq!(v.pop_if(pred), None);
+        assert_eq!(v, [0, 1, 2]);
+    }
+
+    #[test]
+    fn pop_if_empty() {
+        let mut v = Vec::<u8, 5>::new();
+        assert_eq!(v.pop_if(|_| unreachable!()), None);
+        assert!(v.is_empty());
+    }
+
+    #[test]
+    fn pop_if_mutates_without_popping() {
+        let mut v: Vec<u8, 2> = Vec::from_array([0, 1]);
+        assert_eq!(
+            v.pop_if(|x| {
+                *x = 9;
+                false
+            }),
+            None
+        );
+        assert_eq!(v, [0, 9]);
     }
 
     #[test]

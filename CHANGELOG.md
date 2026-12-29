@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Added `String::try_from_str`, a const version of `String::try_from(&str)` that returns an `Option`.
 - Made `len` and `is_empty` of `Vec`, `VecView`, `String` and `StringView` usable in const contexts.
 - Implemented `Index` and `IndexMut` for `Vec` and `Deque`.
+- Added `pop_if` to `Vec`.
 
 ## [v0.9.4] 2026-11-18
 
@@ -56,7 +57,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ## [v0.9.2] 2025-11-12
 
 - Added `from_bytes_truncating_at_nul` to `CString`
-- Added missing `?Sized` bounds in `PartialEq` implementations 
+- Added missing `?Sized` bounds in `PartialEq` implementations
 - Make `PartialEq` implementation for `DequeInner` and `HistoryBufInner` generic over the storage of the RHS
 - Minor fixes to module docs.
 - Make MSRV of 1.87.0 explicit.
