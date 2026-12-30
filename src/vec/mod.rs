@@ -698,6 +698,16 @@ impl<T, LenT: LenType, S: VecStorage<T> + ?Sized> VecInner<T, LenT, S> {
     }
 
     /// Removes the last element from a vector and returns it, or `None` if it's empty
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use heapless::Vec;
+    ///
+    /// let mut v: Vec<u8, 4> = Vec::from_array([0, 1, 2]);
+    /// assert_eq!(v.pop(), Some(2));
+    /// assert_eq!(v, [0, 1]);
+    /// ```
     pub fn pop(&mut self) -> Option<T> {
         if self.len == LenT::ZERO {
             None
