@@ -2716,8 +2716,8 @@ mod tests {
     #[test]
     fn test_pop_if_empty() {
         let mut deq = Deque::<i32, 5>::new();
-        assert_eq!(deq.pop_front_if(|_| true), None);
-        assert_eq!(deq.pop_back_if(|_| true), None);
+        assert_eq!(deq.pop_front_if(|_| unreachable!()), None);
+        assert_eq!(deq.pop_back_if(|_| unreachable!()), None);
         assert!(deq.is_empty());
     }
 
