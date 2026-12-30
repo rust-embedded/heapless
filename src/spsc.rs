@@ -1078,6 +1078,92 @@ mod tests {
     }
 
     #[test]
+    fn ready_dequeue_unchecked_both() {
+        droppable!();
+        let mut rb: Queue<Droppable, 10> = Queue::new();
+
+        let (mut p, mut c) = rb.split();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                assert!(p.ready());
+                unsafe {
+                    p.enqueue_unchecked(Droppable::new());
+                }
+            });
+
+            while !c.ready() {}
+            unsafe {
+                c.dequeue_unchecked();
+            }
+        });
+        assert_eq!(Droppable::count(), 0);
+    }
+
+    #[test]
+    fn ready_enqueue_unchecked_both() {
+        droppable!();
+        let mut rb: Queue<Droppable, 10> = Queue::new();
+
+        let (mut p, mut c) = rb.split();
+        p.enqueue(Droppable::new()).unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                assert!(c.ready());
+                unsafe {
+                    c.dequeue_unchecked();
+                }
+            });
+
+            while !p.ready() {}
+            unsafe {
+                p.enqueue_unchecked(Droppable::new());
+            }
+        });
+        assert_eq!(Droppable::count(), 1);
+    }
+
+    #[test]
+    fn ready_dequeue_unchecked() {
+        droppable!();
+        let mut rb: Queue<Droppable, 10> = Queue::new();
+
+        let (mut p, mut c) = rb.split();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                assert!(p.ready());
+                p.enqueue(Droppable::new()).unwrap();
+            });
+
+            while !c.ready() {}
+            unsafe {
+                c.dequeue_unchecked();
+            }
+        });
+        assert_eq!(Droppable::count(), 0);
+    }
+
+    #[test]
+    fn ready_enqueue_unchecked() {
+        droppable!();
+        let mut rb: Queue<Droppable, 10> = Queue::new();
+
+        let (mut p, mut c) = rb.split();
+        p.enqueue(Droppable::new()).unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                assert!(c.ready());
+                c.dequeue().unwrap();
+            });
+
+            while !p.ready() {}
+            unsafe {
+                p.enqueue_unchecked(Droppable::new());
+            }
+        });
+        assert_eq!(Droppable::count(), 1);
+    }
+
+    #[test]
     fn static_new() {
         static mut _Q: Queue<i32, 4> = Queue::new();
     }
