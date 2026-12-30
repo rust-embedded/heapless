@@ -118,11 +118,12 @@
 //! Check the [documentation of the zeroize crate](https://docs.rs/zeroize/) for more information.
 //! # Minimum Supported Rust Version (MSRV)
 //!
-//! This crate does *not* have a Minimum Supported Rust Version (MSRV) and may make use of language
-//! features and API in the standard library available in the latest stable Rust version.
+//! This crate is guaranteed to compile with the latest two stable releases of Rust. For example, if
+//! the latest stable Rust release is 1.70, then this crate is guaranteed to compile with Rust 1.69
+//! and 1.70. The minimum supported Rust version for this release is declared in `Cargo.toml`.
 //!
-//! In other words, changes in the Rust version requirement of this crate are not considered semver
-//! breaking change and may occur in patch version releases.
+//! Changes in the Rust version requirement of this crate are not considered semver breaking changes
+//! and may occur in patch version releases.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(not(test), no_std)]
 #![deny(missing_docs)]
