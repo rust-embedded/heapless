@@ -98,6 +98,37 @@ impl<N> Clone for NonNullPtr<N> {
 
 impl<N> Copy for NonNullPtr<N> {}
 
+impl<T> NonNullPtr<Node<T>> {
+    /// # SAFETY
+    ///
+    /// It must be safe to store arbitrary data in the `next`
+    /// field of the node.
+    #[inline]
+    pub unsafe fn store_tag_in_next(&mut self) {
+        let tag = self.tag();
+        let p = self.as_ptr();
+        let p_non_null = self.non_null();
+        (*p).next.store(
+            Some(Self::new_unchecked(tag, p_non_null)),
+            Ordering::Relaxed,
+        );
+    }
+
+    /// # SAFETY
+    ///
+    /// The tag of the pointer must have been stored in next, and ptr
+    /// must be valid.
+    #[inline]
+    pub unsafe fn from_ptr_in_next(ptr: *mut Node<T>) -> Self {
+        let tag = unsafe { &*Node::next(ptr) }
+            .load(Ordering::Relaxed)
+            .unwrap()
+            .tag();
+        // SAFETY: The caller guarantees that ptr is valid.
+        Self::new_unchecked(tag, NonNull::new_unchecked(ptr))
+    }
+}
+
 impl<N> NonNullPtr<N> {
     #[inline]
     pub fn as_ptr(&self) -> *mut N {
@@ -108,12 +139,6 @@ impl<N> NonNullPtr<N> {
     pub fn from_static_mut_ref(reference: &'static mut N) -> Self {
         // SAFETY: `reference` is a static mutable reference, i.e. a valid pointer.
         unsafe { Self::new_unchecked(initial_tag(), NonNull::from(reference)) }
-    }
-
-    #[inline]
-    pub unsafe fn from_ptr_unchecked(ptr: *mut N) -> Self {
-        debug_assert!(!ptr.is_null(), "Pointer must be non-null");
-        Self::new_unchecked(initial_tag(), NonNull::new_unchecked(ptr))
     }
 
     /// # Safety

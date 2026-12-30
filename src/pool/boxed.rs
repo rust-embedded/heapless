@@ -184,19 +184,30 @@ impl<P> Box<P>
 where
     P: BoxPool,
 {
+    // The pointer we have countains a "tag" to prevent
+    // ABA problems.
+    //
+    // This stores this tag in the `Next` field of the node
+    // to be able to then restore it in from_raw.
+    //
     /// Consumes the `Box`, returning the wrapped pointer
     pub fn into_raw(b: Self) -> *mut P::Data {
         let mut b = ManuallyDrop::new(b);
+        // SAFETY: we know the pointer is valid.
+        unsafe {
+            b.node_ptr.store_tag_in_next();
+        }
         // SAFETY: `b` is not dropped, so the pointer remains valid however caller must ensure that
         // eventually it is returned to the pool
-        addr_of_mut!(**b)
+        unsafe { addr_of_mut!((*b.node_ptr.as_ptr()).data).cast::<P::Data>() }
     }
 
     /// Constructs a `Box<P>` from a raw pointer
     ///
     /// # Safety
     ///
-    /// The `ptr` must have been allocated by the same `BoxPool` `P` that this `Box<P>` uses.
+    /// The `ptr` must have been allocated by the same `BoxPool` `P` that this `Box<P>` uses
+    ///  and obtained through [`into_raw`](Box::into_raw).
     pub unsafe fn from_raw(ptr: *mut P::Data) -> Self {
         // SAFETY: caller must guarantee that `ptr` is valid and was allocated by `P`
         debug_assert!(!ptr.is_null(), "Pointer must be non-null");
@@ -211,7 +222,9 @@ where
             .cast::<Node<MaybeUninit<P::Data>>>();
 
         Self {
-            node_ptr: NonNullPtr::from_ptr_unchecked(union_node_ptr),
+            // SAFETY: caller ensures that the pointer was called from into_raw
+            // and therefore the tag is in next.
+            node_ptr: NonNullPtr::from_ptr_in_next(union_node_ptr),
         }
     }
 }
