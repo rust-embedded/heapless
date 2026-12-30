@@ -709,6 +709,19 @@ impl<T, LenT: LenType, S: VecStorage<T> + ?Sized> VecInner<T, LenT, S> {
     /// Removes and returns the last element if the predicate returns `true`,
     /// or `None` if the predicate returns `false` or the vector
     /// is empty (the predicate will not be called in that case).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use heapless::Vec;
+    ///
+    /// let mut v: Vec<u8, 4> = Vec::from_array([0, 1, 2, 3]);
+    /// let pred = |x: &mut u8| *x == 3;
+    ///
+    /// assert_eq!(v.pop_if(pred), Some(3));
+    /// assert_eq!(v, [0, 1, 2]);
+    /// assert_eq!(v.pop_if(pred), None);
+    /// ```
     pub fn pop_if(&mut self, predicate: impl FnOnce(&mut T) -> bool) -> Option<T> {
         let last = self.last_mut()?;
         if predicate(last) {
