@@ -143,4 +143,15 @@ mod arch {
             Err(())
         }
     }
+
+    // Without this, the compiler is lazy and doesn't compile
+    // the inline assembly even with `cargo build`.
+    // SAFETY: random name is used to ensure no colision is possible
+    #[unsafe(no_mangle)]
+    #[doc(hidden)]
+    #[allow(unused)]
+    pub unsafe extern "C" fn c2a618287_heapless_force_asm_compilation(addr: *mut usize) {
+        load_link(addr);
+        store_conditional(1, addr).ok();
+    }
 }
