@@ -202,7 +202,7 @@ impl<T, S: Storage> QueueInner<T, S> {
     #[inline]
     pub fn len(&self) -> usize {
         let current_head = self.head.load(Ordering::Relaxed);
-        let current_tail = self.tail.load(Ordering::Relaxed);
+        let current_tail = self.tail.load(Ordering::Acquire);
 
         if current_tail >= current_head {
             current_tail - current_head
@@ -216,7 +216,7 @@ impl<T, S: Storage> QueueInner<T, S> {
     /// Returns whether the queue is empty.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.head.load(Ordering::Relaxed) == self.tail.load(Ordering::Relaxed)
+        self.head.load(Ordering::Relaxed) == self.tail.load(Ordering::Acquire)
     }
 
     /// Returns whether the queue is full.
@@ -249,12 +249,16 @@ impl<T, S: Storage> QueueInner<T, S> {
     /// Returns back the `item` if the queue is full.
     #[inline]
     pub fn enqueue(&mut self, item: T) -> Result<(), T> {
+        // SAFETY: we have a &mut to the queue, there is therefore
+        // not producer that can call enqueue(_unchecked) concurrently.
         unsafe { self.inner_enqueue(item) }
     }
 
     /// Returns the item in the front of the queue, or `None` if the queue is empty.
     #[inline]
     pub fn dequeue(&mut self) -> Option<T> {
+        // SAFETY: we have a &mut to the queue, there is therefore
+        // not consumer that can call inner_dequeue(_unchecked) concurrently.
         unsafe { self.inner_dequeue() }
     }
 
@@ -287,6 +291,10 @@ impl<T, S: Storage> QueueInner<T, S> {
     //
     // NOTE: This internal function uses internal mutability to allow the [`Producer`] to enqueue
     // items without doing pointer arithmetic and accessing internal fields of this type.
+    //
+    /// # SAFETY
+    ///
+    /// This function and its unchecked variants must not be called concurrently.
     unsafe fn inner_enqueue(&self, val: T) -> Result<(), T> {
         let current_tail = self.tail.load(Ordering::Relaxed);
         let next_tail = self.increment(current_tail);
@@ -305,6 +313,10 @@ impl<T, S: Storage> QueueInner<T, S> {
     //
     // NOTE: This internal function uses internal mutability to allow the [`Producer`] to enqueue
     // items without doing pointer arithmetic and accessing internal fields of this type.
+    /// # SAFETY
+    ///
+    /// This function and its checked variants must not be called concurrently.
+    /// The Queue must not be full.
     unsafe fn inner_enqueue_unchecked(&self, val: T) {
         let current_tail = self.tail.load(Ordering::Relaxed);
 
@@ -317,11 +329,10 @@ impl<T, S: Storage> QueueInner<T, S> {
     ///
     /// # Safety
     ///
-    /// If the queue is full, this operation will leak a value (`T`'s destructor won't run on
-    /// the value that got overwritten by `item`), *and* will allow the `dequeue` operation
-    /// to create a copy of `item`, which could result in `T`'s destructor running on `item`
-    /// twice.
+    /// The queue must not be full
     pub unsafe fn enqueue_unchecked(&mut self, item: T) {
+        // SAFETY: The caller guarantees the queue is not full, and
+        // we have a &mut to the queue therefore no concurrent operation is possible.
         self.inner_enqueue_unchecked(item);
     }
 
@@ -329,6 +340,9 @@ impl<T, S: Storage> QueueInner<T, S> {
     //
     // NOTE: This internal function uses internal mutability to allow the [`Consumer`] to dequeue
     // items without doing pointer arithmetic and accessing internal fields of this type.
+    /// # SAFETY
+    ///
+    /// This function and its unchecked variants must not be called concurrently.
     unsafe fn inner_dequeue(&self) -> Option<T> {
         let current_head = self.head.load(Ordering::Relaxed);
 
@@ -348,12 +362,16 @@ impl<T, S: Storage> QueueInner<T, S> {
     //
     // NOTE: This internal function uses internal mutability to allow the [`Consumer`] to dequeue
     // items without doing pointer arithmetic and accessing internal fields of this type.
+    /// # SAFETY
+    ///
+    /// This function and its checked variants must not be called concurrently.
+    /// The Queue must not be empty.
     unsafe fn inner_dequeue_unchecked(&self) -> T {
         let current_head = self.head.load(Ordering::Relaxed);
         let v = (self.buffer.borrow().get_unchecked(current_head).get() as *const T).read();
 
         self.head
-            .store(self.increment(current_head), Ordering::Release);
+            .store(self.increment(current_head), Ordering::Relaxed);
 
         v
     }
@@ -367,6 +385,8 @@ impl<T, S: Storage> QueueInner<T, S> {
     ///
     /// [undefined behavior]: https://doc.rust-lang.org/reference/behavior-considered-undefined.html
     pub unsafe fn dequeue_unchecked(&mut self) -> T {
+        // SAFETY: The caller guarantees the queue is not empty, and
+        // we have a &mut to the queue therefore no concurrent operation is possible.
         self.inner_dequeue_unchecked()
     }
 
@@ -778,6 +798,8 @@ impl<T> Consumer<'_, T> {
     /// Returns the item in the front of the queue, or `None` if the queue is empty.
     #[inline]
     pub fn dequeue(&mut self) -> Option<T> {
+        // SAFETY: we have a &mut to the producer, therefore no conflicting
+        // concurrent operation is possible.
         unsafe { self.rb.inner_dequeue() }
     }
 
@@ -786,9 +808,18 @@ impl<T> Consumer<'_, T> {
     ///
     /// # Safety
     ///
-    /// See [`Queue::dequeue_unchecked`].
+    /// The queue must not be empty. Calling this on an empty queue causes Undefined Behavior.
+    ///
+    /// The caller must ensure that atomics barriers are respected, either by observing with
+    /// [`Ordering::Acquire`] a write coming from the producer
+    /// after it enqueued something you know hasn't been dequeued, or making the non-empty check
+    /// through [`ready`](Consumer::ready) or [`is_empty`](Consumer::is_empty) just before.
     #[inline]
     pub unsafe fn dequeue_unchecked(&mut self) -> T {
+        // SAFETY: we have a &mut to the producer, therefore no conflicting
+        // concurrent operation is possible. The caller guarantees the queue
+        // is not empty. `ready` and `is_empty` load the tail with `Acquire`,
+        // so the read values will be observed in their correct states.
         self.rb.inner_dequeue_unchecked()
     }
 
@@ -853,6 +884,8 @@ impl<T> Producer<'_, T> {
     /// Adds an `item` to the end of the queue, returns back the `item` if the queue is full.
     #[inline]
     pub fn enqueue(&mut self, item: T) -> Result<(), T> {
+        // SAFETY: there is only one producer, and we have a &mut to it
+        // therefore inner_enqueue
         unsafe { self.rb.inner_enqueue(item) }
     }
 
@@ -860,7 +893,7 @@ impl<T> Producer<'_, T> {
     ///
     /// # Safety
     ///
-    /// See [`Queue::enqueue_unchecked`].
+    /// The caller must ensure
     #[inline]
     pub unsafe fn enqueue_unchecked(&mut self, item: T) {
         self.rb.inner_enqueue_unchecked(item);
@@ -1042,6 +1075,92 @@ mod tests {
         p.enqueue(0).unwrap();
 
         assert_eq!(c.dequeue(), Some(0));
+    }
+
+    #[test]
+    fn ready_dequeue_unchecked_both() {
+        droppable!();
+        let mut rb: Queue<Droppable, 10> = Queue::new();
+
+        let (mut p, mut c) = rb.split();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                assert!(p.ready());
+                unsafe {
+                    p.enqueue_unchecked(Droppable::new());
+                }
+            });
+
+            while !c.ready() {}
+            unsafe {
+                c.dequeue_unchecked();
+            }
+        });
+        assert_eq!(Droppable::count(), 0);
+    }
+
+    #[test]
+    fn ready_enqueue_unchecked_both() {
+        droppable!();
+        let mut rb: Queue<Droppable, 10> = Queue::new();
+
+        let (mut p, mut c) = rb.split();
+        p.enqueue(Droppable::new()).unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                assert!(c.ready());
+                unsafe {
+                    c.dequeue_unchecked();
+                }
+            });
+
+            while !p.ready() {}
+            unsafe {
+                p.enqueue_unchecked(Droppable::new());
+            }
+        });
+        assert_eq!(Droppable::count(), 1);
+    }
+
+    #[test]
+    fn ready_dequeue_unchecked() {
+        droppable!();
+        let mut rb: Queue<Droppable, 10> = Queue::new();
+
+        let (mut p, mut c) = rb.split();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                assert!(p.ready());
+                p.enqueue(Droppable::new()).unwrap();
+            });
+
+            while !c.ready() {}
+            unsafe {
+                c.dequeue_unchecked();
+            }
+        });
+        assert_eq!(Droppable::count(), 0);
+    }
+
+    #[test]
+    fn ready_enqueue_unchecked() {
+        droppable!();
+        let mut rb: Queue<Droppable, 10> = Queue::new();
+
+        let (mut p, mut c) = rb.split();
+        p.enqueue(Droppable::new()).unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                assert!(c.ready());
+                c.dequeue().unwrap();
+            });
+
+            while !p.ready() {}
+            unsafe {
+                p.enqueue_unchecked(Droppable::new());
+            }
+        });
+        assert_eq!(Droppable::count(), 1);
     }
 
     #[test]
