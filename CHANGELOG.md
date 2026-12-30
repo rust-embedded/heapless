@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Made `len` and `is_empty` of `Vec`, `VecView`, `String` and `StringView` usable in const contexts.
 - Implemented `Index` and `IndexMut` for `Vec` and `Deque`.
 - Added `pop_if` to `Vec`.
+- `Box`: fix possible race condition after `into_raw`/`from_raw` round trip.
 
 ## [v0.9.4] 2026-11-18
 

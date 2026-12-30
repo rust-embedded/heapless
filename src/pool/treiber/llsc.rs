@@ -35,12 +35,32 @@ impl<N> NonNullPtr<N> {
         }
     }
 
+    /// # SAFETY
+    ///
+    /// ptr must not be null.
     #[inline]
-    pub unsafe fn from_ptr_unchecked(ptr: *mut N) -> Self {
+    unsafe fn from_ptr_unchecked(ptr: *mut N) -> Self {
         debug_assert!(!ptr.is_null(), "Pointer must be non-null");
         Self {
             inner: NonNull::new_unchecked(ptr),
         }
+    }
+}
+
+impl<T> NonNullPtr<Node<T>> {
+    /// # SAFETY
+    ///
+    /// This is a noop
+    #[inline]
+    pub unsafe fn store_tag_in_next(&mut self) {}
+
+    /// # SAFETY
+    ///
+    /// ptr must not be null.
+    #[inline]
+    pub unsafe fn from_ptr_in_next(ptr: *mut Node<T>) -> Self {
+        // SAFETY: ptr is not null, guaranteed by the caller.
+        unsafe { NonNullPtr::from_ptr_unchecked(ptr) }
     }
 }
 
