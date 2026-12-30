@@ -124,7 +124,8 @@ mod arch {
     #[inline(always)]
     pub unsafe fn load_link(addr: *const usize) -> usize {
         let value;
-        asm!("ldrex {}, [{}]", out(reg) value, in(reg) addr, options(nostack));
+        // the `dmb` instruction acts as a `fence(Acquire)`
+        asm!("ldrex {}, [{}]", "dmb", out(reg) value, in(reg) addr, options(nostack));
         value
     }
 
@@ -134,7 +135,8 @@ mod arch {
     #[inline(always)]
     pub unsafe fn store_conditional(value: usize, addr: *mut usize) -> Result<(), ()> {
         let outcome: usize;
-        asm!("strex {}, {}, [{}]", out(reg) outcome, in(reg) value, in(reg) addr, options(nostack));
+        // the `dmb` instruction acts as a `fence(Release)`
+        asm!("dmb", "strex {}, {}, [{}]", out(reg) outcome, in(reg) value, in(reg) addr, options(nostack));
         if outcome == 0 {
             Ok(())
         } else {
