@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+- Aligned the crate documentation's MSRV policy with the README.
 - Remove bounds on `Zeroize` implementations.
 - Fix memory leaks in some `Zeroize` implementations.
 - Added `String::try_from_str`, a const version of `String::try_from(&str)` that returns an `Option`.
