@@ -191,7 +191,7 @@ jobs:
 
       - name: cargo check
         run: |
-          cargo check --target="${target}"
+          cargo build --target="${target}"
           cargo check --target="${target}" --features="alloc"
 
           # Needs native atomics, since `bytes` doesn't support `portable-atomic`.

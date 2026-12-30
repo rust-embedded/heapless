@@ -124,7 +124,8 @@ mod arch {
     #[inline(always)]
     pub unsafe fn load_link(addr: *const usize) -> usize {
         let value;
-        asm!("ldrex {}, [{}]", out(reg) value, in(reg) addr, options(nostack));
+        // the `dmb` instruction acts as a `fence(Acquire)`
+        asm!("ldrex {}, [{}]", "dmb", out(reg) value, in(reg) addr, options(nostack));
         value
     }
 
@@ -134,11 +135,23 @@ mod arch {
     #[inline(always)]
     pub unsafe fn store_conditional(value: usize, addr: *mut usize) -> Result<(), ()> {
         let outcome: usize;
-        asm!("strex {}, {}, [{}]", out(reg) outcome, in(reg) value, in(reg) addr, options(nostack));
+        // the `dmb` instruction acts as a `fence(Release)`
+        asm!("dmb", "strex {}, {}, [{}]", out(reg) outcome, in(reg) value, in(reg) addr, options(nostack));
         if outcome == 0 {
             Ok(())
         } else {
             Err(())
         }
+    }
+
+    // Without this, the compiler is lazy and doesn't compile
+    // the inline assembly even with `cargo build`.
+    // SAFETY: random name is used to ensure no colision is possible
+    #[unsafe(no_mangle)]
+    #[doc(hidden)]
+    #[allow(unused)]
+    pub unsafe extern "C" fn c2a618287_heapless_force_asm_compilation(addr: *mut usize) {
+        load_link(addr);
+        store_conditional(1, addr).ok();
     }
 }
