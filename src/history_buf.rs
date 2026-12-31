@@ -588,8 +588,12 @@ where
 {
     fn clone(&self) -> Self {
         let mut ret = Self::new();
-        for (new, old) in ret.data.borrow_mut().iter_mut().zip(self.as_slice()) {
-            new.write(old.clone());
+        for (i, old) in self.as_slice().iter().enumerate() {
+            ret.data.borrow_mut()[i].write(old.clone());
+            // Track the cloned prefix in `write_at` (with `filled` still
+            // false) so that if a later `clone()` panics, dropping `ret`
+            // drops the elements cloned so far instead of leaking them.
+            ret.write_at = i + 1;
         }
         ret.filled = self.filled;
         ret.write_at = self.write_at;
@@ -774,6 +778,41 @@ mod tests {
             [InstrumentedClone(3), InstrumentedClone(3)]
         );
         assert_eq!(GLOBAL.load(Ordering::Relaxed), 9);
+    }
+
+    #[test]
+    fn clone_panic_drops_cloned_prefix() {
+        static DROPS: AtomicUsize = AtomicUsize::new(0);
+
+        #[derive(Debug)]
+        struct PanicClone(usize);
+
+        impl Clone for PanicClone {
+            fn clone(&self) -> Self {
+                if self.0 == 2 {
+                    panic!("clone panic");
+                }
+                Self(self.0)
+            }
+        }
+
+        impl Drop for PanicClone {
+            fn drop(&mut self) {
+                DROPS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let mut x: HistoryBuf<PanicClone, 8> = HistoryBuf::new();
+        for i in 0..5 {
+            x.write(PanicClone(i));
+        }
+
+        DROPS.store(0, Ordering::Relaxed);
+        let result = catch_unwind(AssertUnwindSafe(|| x.clone()));
+        assert!(result.is_err());
+        // The two elements cloned before the panic must be dropped,
+        // not leaked.
+        assert_eq!(DROPS.load(Ordering::Relaxed), 2);
     }
 
     #[test]
